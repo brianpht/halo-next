@@ -1,0 +1,30 @@
+---
+install_dir: /opt/halo-next-bench
+data_dir: /data
+db_dir: /data/db
+results_dir: /data/results
+
+# Path to the artifact built by deploy/bench/build-artifacts.sh.
+tarball_src: "{{ playbook_dir }}/../../halo-next-bench.tgz"
+
+# Local NVMe instance-store device to format and mount at /data.
+nvme_device: /dev/nvme1n1
+
+# Macro workloads and tier. Write workloads prime the dataset; latency
+# workloads run cold (page cache dropped) and emit .hgrm for charting.
+tier: medium
+macro_write_workloads:
+  - FILL_SEQUENCE
+macro_latency_workloads:
+  - READ_RANDOM
+  - READ_AND_UPDATE
+
+# JMH full-rigor settings (not the quickBench smoke gate).
+jmh_forks: 3
+jmh_warmup: 5
+jmh_iter: 5
+jmh_args: ""
+
+# Runtime knobs.
+bench_threads: 32
+taskset_cpus: ""

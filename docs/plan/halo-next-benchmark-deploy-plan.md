@@ -147,6 +147,14 @@ Each run records instance type, kernel, JDK build, mount options, and
 4. 6d - `run-jmh.yml` + `run-macro.yml` with core pinning and cache-drop.
 5. 6e - result fetch + hdr-plot charts + ADR baseline update.
 
+Status: 6a-6d implemented and validated locally - `jmhJar` + `benchmarkLib`
+Gradle tasks, `build-artifacts.sh` (tarball), `bin/run-jmh.sh`, `bin/run-macro.sh`,
+`bin/plot.sh`, Terraform (ap-southeast-1, `terraform validate` passes), Ansible
+(all playbooks pass `--syntax-check`). The extracted tarball was smoke-run on JDK
+21 (JMH `decodeHeader`, macro `FILL_SEQUENCE` + `READ_RANDOM` with misses=0, and a
+rendered `latency.png`). 6e (AWS provision + authoritative capture + ADR update)
+runs against a real host when the benchmark window opens.
+
 ## 12. Open questions
 
 - Cloud vs bare metal: a fixed bare-metal box gives the most stable tails; the

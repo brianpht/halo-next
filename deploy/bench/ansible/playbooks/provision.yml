@@ -1,0 +1,93 @@
+---
+# Provision the benchmark host: mount local NVMe, tune for low variance, and
+# install the halo-next benchmark runtime. Uses ansible.builtin modules only.
+- name: Provision halo-next benchmark host
+  hosts: bench
+  become: true
+  tasks:
+    - name: Install xfsprogs
+      ansible.builtin.apt:
+        name: xfsprogs
+        update_cache: true
+        state: present
+
+    - name: Check for an existing filesystem on the NVMe device
+      ansible.builtin.command: "blkid {{ nvme_device }}"
+      register: nvme_blkid
+      changed_when: false
+      failed_when: false
+
+    - name: Create xfs filesystem on the NVMe device
+      ansible.builtin.command: "mkfs.xfs -f {{ nvme_device }}"
+      when: nvme_blkid.rc != 0
+
+    - name: Create the data mount point
+      ansible.builtin.file:
+        path: "{{ data_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Persist the mount in fstab
+      ansible.builtin.lineinfile:
+        path: /etc/fstab
+        line: "{{ nvme_device }} {{ data_dir }} xfs defaults,noatime 0 0"
+        regexp: "^{{ nvme_device }}\\s"
+        state: present
+
+    - name: Mount the NVMe device
+      ansible.builtin.command: "mount {{ data_dir }}"
+      args:
+        creates: "{{ data_dir }}/.mounted"
+
+    - name: Mark the mount
+      ansible.builtin.file:
+        path: "{{ data_dir }}/.mounted"
+        state: touch
+        mode: "0644"
+
+    - name: Disable transparent huge pages (tail-latency stability)
+      ansible.builtin.shell: echo never > /sys/kernel/mm/transparent_hugepage/enabled
+      changed_when: false
+
+    - name: Set the CPU governor to performance
+      ansible.builtin.shell: |
+        for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
+          [ -w "$g" ] && echo performance > "$g" || true
+        done
+      changed_when: false
+      failed_when: false
+
+    - name: Lower swappiness
+      ansible.builtin.copy:
+        content: "vm.swappiness = 1\n"
+        dest: /etc/sysctl.d/99-halo-next.conf
+        mode: "0644"
+
+    - name: Apply sysctl
+      ansible.builtin.command: sysctl --system
+      changed_when: false
+
+    - name: Ensure install dir
+      ansible.builtin.file:
+        path: "{{ install_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Upload and extract the benchmark runtime
+      ansible.builtin.unarchive:
+        src: "{{ tarball_src }}"
+        dest: "{{ install_dir }}"
+        remote_src: false
+
+    - name: Ensure run scripts are executable
+      ansible.builtin.command: "chmod +x {{ install_dir }}/bin/run-jmh.sh {{ install_dir }}/bin/run-macro.sh {{ install_dir }}/bin/plot.sh"
+      changed_when: false
+
+    - name: Create db and results directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ db_dir }}"
+        - "{{ results_dir }}"

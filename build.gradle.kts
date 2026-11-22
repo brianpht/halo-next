@@ -230,3 +230,25 @@ tasks.withType<Javadoc>().configureEach {
     options.encoding = "UTF-8"
     (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")
 }
+
+// Macro-harness runtime for the benchmark deploy tarball (deploy/bench): one jar
+// with the engine + harness classes and a Main-Class, run via
+// `java -cp "benchmark/lib/*" io.justrade.halonext.benchmark.BenchmarkRunner`.
+val benchmarkJar by tasks.registering(Jar::class) {
+    archiveBaseName.set("halo-next-benchmark")
+    from(benchmark.output)
+    from(sourceSets.main.get().output)
+    manifest {
+        attributes("Main-Class" to "io.justrade.halonext.benchmark.BenchmarkRunner")
+    }
+}
+
+// Stages the harness jar plus its runtime dependency jars into one lib directory
+// that build-artifacts.sh packs into halo-next-bench.tgz.
+tasks.register<Sync>("benchmarkLib") {
+    description = "Stages the macro-harness jar and its runtime dependencies into build/benchmark-lib."
+    group = "distribution"
+    into(layout.buildDirectory.dir("benchmark-lib"))
+    from(benchmarkJar)
+    from(configurations["benchmarkRuntimeClasspath"])
+}

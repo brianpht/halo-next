@@ -1,0 +1,9 @@
+# Generated benchmark runtime tarball and fetched results.
+halo-next-bench.tgz
+results/
+ansible/hosts.ini
+terraform/terraform.tfvars
+terraform/.terraform/
+terraform/.terraform.lock.hcl
+terraform/*.tfstate
+terraform/*.tfstate.*

@@ -1,0 +1,10 @@
+# Copy to terraform.tfvars and edit. Region defaults to Singapore (ap-southeast-1).
+region        = "ap-southeast-1"
+az            = "ap-southeast-1a"
+instance_type = "i4i.xlarge"
+
+# Restrict SSH to your operator IP (use "x.x.x.x/32").
+ssh_cidr = "203.0.113.10/32"
+
+# Pre-provisioned EC2 key pair name in the region (certs/keys are ready).
+key_name = "halo-next-bench"

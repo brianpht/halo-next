@@ -61,7 +61,8 @@ public final class BenchmarkRunner {
         try (HaloDB db = HaloDB.open(dir, options)) {
             final MacroBenchmark bench =
                     new MacroBenchmark(db, dir, records, valueSize, readThreads, numberOfReads, writeRate, gen);
-            final Path outputDir = Path.of("build", "results", "benchmark");
+            final Path outputDir =
+                    Path.of(prop("out", Path.of("build", "results", "benchmark").toString()));
             final String name = workload.name() + "-" + tier.name();
             final Map<String, Object> metrics = bench.run(workload, durationSeconds);
             BenchmarkReport.emit(outputDir, name, metrics);

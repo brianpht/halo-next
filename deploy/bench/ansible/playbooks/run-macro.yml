@@ -1,0 +1,33 @@
+---
+# Run the macro workloads for the configured tier. Write workloads prime the
+# dataset; latency workloads run with the page cache dropped for honest
+# cold-read numbers and emit .hgrm files for charting.
+- name: Run macro workloads
+  hosts: bench
+  become: true
+  tasks:
+    - name: Write workloads (prime dataset)
+      ansible.builtin.command: "{{ install_dir }}/bin/run-macro.sh {{ item }} {{ tier }} {{ db_dir }}"
+      environment:
+        HALO_BENCH_RESULTS: "{{ results_dir }}"
+        BENCH_THREADS: "{{ bench_threads }}"
+        TASKSET_CPUS: "{{ taskset_cpus }}"
+        DROP_CACHES: "0"
+      loop: "{{ macro_write_workloads }}"
+      register: write_runs
+      changed_when: false
+
+    - name: Latency workloads (cold cache)
+      ansible.builtin.command: "{{ install_dir }}/bin/run-macro.sh {{ item }} {{ tier }} {{ db_dir }}"
+      environment:
+        HALO_BENCH_RESULTS: "{{ results_dir }}"
+        BENCH_THREADS: "{{ bench_threads }}"
+        TASKSET_CPUS: "{{ taskset_cpus }}"
+        DROP_CACHES: "1"
+      loop: "{{ macro_latency_workloads }}"
+      register: latency_runs
+      changed_when: false
+
+    - name: Macro output
+      ansible.builtin.debug:
+        msg: "{{ (write_runs.results + latency_runs.results) | map(attribute='stdout_lines') | list }}"

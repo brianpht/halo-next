@@ -1,0 +1,15 @@
+---
+# Pull all benchmark results (JMH JSON, macro JSON/md, .hgrm) back to the operator.
+- name: Fetch results
+  hosts: bench
+  become: true
+  tasks:
+    - name: Archive results on the host
+      ansible.builtin.command: "tar -czf /tmp/halo-next-results.tgz -C {{ results_dir }} ."
+      changed_when: false
+
+    - name: Fetch the results archive
+      ansible.builtin.fetch:
+        src: /tmp/halo-next-results.tgz
+        dest: "{{ playbook_dir }}/../../results/"
+        flat: true

@@ -1,0 +1,20 @@
+---
+# Run the JMH micro-benchmark suite at full rigor and enforce the ADR-0003 budgets.
+- name: Run JMH suite
+  hosts: bench
+  become: true
+  tasks:
+    - name: Execute run-jmh.sh
+      ansible.builtin.command: "{{ install_dir }}/bin/run-jmh.sh {{ jmh_args }}"
+      environment:
+        HALO_BENCH_RESULTS: "{{ results_dir }}"
+        JMH_FORKS: "{{ jmh_forks }}"
+        JMH_WARMUP: "{{ jmh_warmup }}"
+        JMH_ITER: "{{ jmh_iter }}"
+        TASKSET_CPUS: "{{ taskset_cpus }}"
+      register: jmh_run
+      changed_when: false
+
+    - name: JMH output
+      ansible.builtin.debug:
+        var: jmh_run.stdout_lines
