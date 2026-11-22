@@ -8,7 +8,8 @@ results_dir: /data/results
 tarball_src: "{{ playbook_dir }}/../../halo-next-bench.tgz"
 
 # Local NVMe instance-store device to format and mount at /data.
-nvme_device: /dev/nvme1n1
+# "auto" detects the unpartitioned, unmounted NVMe disk (the instance store).
+nvme_device: auto
 
 # Macro workloads and tier. Write workloads prime the dataset; latency
 # workloads run cold (page cache dropped) and emit .hgrm for charting.

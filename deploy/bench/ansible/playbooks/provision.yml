@@ -11,14 +11,35 @@
         update_cache: true
         state: present
 
-    - name: Check for an existing filesystem on the NVMe device
-      ansible.builtin.command: "blkid {{ nvme_device }}"
+    - name: Auto-detect the NVMe data device (unpartitioned, unmounted disk)
+      ansible.builtin.shell: |
+        set -e
+        for disk in $(lsblk -dno NAME,TYPE | awk '$2=="disk"{print $1}'); do
+          [ -n "$(lsblk -no NAME "/dev/$disk" | tail -n +2)" ] && continue
+          [ -n "$(lsblk -no MOUNTPOINT "/dev/$disk")" ] && continue
+          echo "/dev/$disk"; break
+        done
+      register: detected_device
+      changed_when: false
+      when: nvme_device == 'auto'
+
+    - name: Resolve the data device
+      ansible.builtin.set_fact:
+        data_device: "{{ (detected_device.stdout | trim) if nvme_device == 'auto' else nvme_device }}"
+
+    - name: Fail if no data device was found
+      ansible.builtin.fail:
+        msg: "No unmounted NVMe data disk found; set nvme_device explicitly in group_vars."
+      when: data_device | length == 0
+
+    - name: Check for an existing filesystem on the data device
+      ansible.builtin.command: "blkid {{ data_device }}"
       register: nvme_blkid
       changed_when: false
       failed_when: false
 
-    - name: Create xfs filesystem on the NVMe device
-      ansible.builtin.command: "mkfs.xfs -f {{ nvme_device }}"
+    - name: Create xfs filesystem on the data device
+      ansible.builtin.command: "mkfs.xfs -f {{ data_device }}"
       when: nvme_blkid.rc != 0
 
     - name: Create the data mount point
@@ -30,8 +51,8 @@
     - name: Persist the mount in fstab
       ansible.builtin.lineinfile:
         path: /etc/fstab
-        line: "{{ nvme_device }} {{ data_dir }} xfs defaults,noatime 0 0"
-        regexp: "^{{ nvme_device }}\\s"
+        line: "{{ data_device }} {{ data_dir }} xfs defaults,noatime 0 0"
+        regexp: "^{{ data_device }}\\s"
         state: present
 
     - name: Mount the NVMe device
@@ -48,6 +69,7 @@
     - name: Disable transparent huge pages (tail-latency stability)
       ansible.builtin.shell: echo never > /sys/kernel/mm/transparent_hugepage/enabled
       changed_when: false
+      failed_when: false
 
     - name: Set the CPU governor to performance
       ansible.builtin.shell: |
