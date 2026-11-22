@@ -1,0 +1,9 @@
+---
+# Benchmark IaC uses long inline command strings; relax line length only.
+extends: default
+rules:
+  line-length:
+    max: 160
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: disable

@@ -1,0 +1,7 @@
+---
+# One-command benchmark flow once the host exists (terraform apply + ./inventory.sh):
+# provision the host, run the JMH suite, run the macro workloads, fetch results.
+- import_playbook: provision.yml
+- import_playbook: run-jmh.yml
+- import_playbook: run-macro.yml
+- import_playbook: fetch-results.yml
