@@ -248,6 +248,9 @@ be compared on one chart. The output is `build/results/benchmark/latency.png`.
 6. Phase 6 - Baseline capture and ADR
    - Run `medium` tier on the benchmark host, record numbers, update ADR-0003
      (or a new ADR) with macro baselines and the regression threshold.
+   - Deployment of the benchmark host (dedicated Linux, local NVMe) is specified
+     in [halo-next-benchmark-deploy-plan.md](halo-next-benchmark-deploy-plan.md),
+     modeled on the justrade `deploy/aws` reference.
 
 ## 8. Open Questions
 
