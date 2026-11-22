@@ -5,6 +5,11 @@
 
 package io.justrade.halonext.benchmark;
 
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.HdrHistogram.Histogram;
@@ -16,6 +21,8 @@ import org.HdrHistogram.Histogram;
 public final class LatencyStats {
 
     private static final long MAX_TRACKED_NANOS = TimeUnit.MINUTES.toNanos(1);
+    // Scale recorded nanoseconds to microseconds in the emitted distribution.
+    private static final double NANOS_TO_MICROS = 1_000.0;
 
     private final Histogram histogram = new Histogram(MAX_TRACKED_NANOS, 3);
 
@@ -31,6 +38,17 @@ public final class LatencyStats {
 
     public long count() {
         return histogram.getTotalCount();
+    }
+
+    /**
+     * Writes the HdrHistogram percentile distribution (microseconds) to {@code file}.
+     * This is the "Detailed Percentile spectrum" format consumed directly by hdr-plot
+     * (tmp/hdr-plot) to draw latency charts.
+     */
+    public void writeDistribution(final Path file) throws IOException {
+        try (PrintStream ps = new PrintStream(Files.newOutputStream(file), false, StandardCharsets.UTF_8)) {
+            histogram.outputPercentileDistribution(ps, 5, NANOS_TO_MICROS);
+        }
     }
 
     /** Appends latency metrics (microseconds) into the result map. */

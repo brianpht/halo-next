@@ -205,6 +205,27 @@ tasks.register<JavaExec>("benchmarkRun") {
     }
 }
 
+// Renders a latency chart from the macro-harness .hgrm files using hdr-plot
+// (tmp/hdr-plot). Requires hdr-plot on PATH, or pass the interpreter + script via
+// -PhdrPlotCmd, e.g. -PhdrPlotCmd="python tmp/hdr-plot/hdr_plot/hdr_plot.py".
+tasks.register<Exec>("benchmarkPlot") {
+    description = "Plots macro-benchmark latency .hgrm files into a PNG using hdr-plot."
+    group = "verification"
+    doFirst {
+        val cmd = (project.findProperty("hdrPlotCmd") as String? ?: "hdr-plot").trim().split(Regex("\\s+"))
+        val dir = layout.buildDirectory.dir("results/benchmark").get().asFile
+        val hgrms = dir.listFiles { f -> f.name.endsWith(".hgrm") }?.sortedBy { it.name }?.map { it.path } ?: emptyList()
+        if (hgrms.isEmpty()) {
+            throw GradleException(
+                "No .hgrm files in ${dir.path}; run benchmarkRun on a latency workload " +
+                    "(READ_RANDOM, READ_AND_UPDATE, SOAK) first.")
+        }
+        val output = dir.resolve("latency.png").path
+        commandLine(
+            cmd + listOf("--noversion", "--units", "us", "--title", "halo-next latency", "--output", output) + hgrms)
+    }
+}
+
 tasks.withType<Javadoc>().configureEach {
     options.encoding = "UTF-8"
     (options as StandardJavadocDocletOptions).addStringOption("Xdoclint:none", "-quiet")

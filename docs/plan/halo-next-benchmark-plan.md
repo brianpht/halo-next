@@ -164,6 +164,24 @@ Per the telemetry rules:
 Output format: JMH JSON for Tier 1 (existing pipeline); a structured JSON + a
 markdown summary table for Tier 2, written under `build/results/benchmark/`.
 
+### Latency charts (hdr-plot)
+
+Each latency workload (`READ_RANDOM`, `READ_AND_UPDATE`, `SOAK`) also writes a
+`<WORKLOAD>-<TIER>.hgrm` file: the HdrHistogram "Detailed Percentile spectrum"
+(microseconds), the exact format consumed by hdr-plot (`tmp/hdr-plot`). Render a
+percentile chart with the `benchmarkPlot` task (hdr-plot must be installed, or
+pass the interpreter and script):
+
+```
+./gradlew benchmarkRun -Pworkload=READ_RANDOM -Ptier=smoke
+./gradlew benchmarkPlot
+# or, without installing the CLI:
+./gradlew benchmarkPlot -PhdrPlotCmd="python tmp/hdr-plot/hdr_plot/hdr_plot.py"
+```
+
+Multiple `.hgrm` files are plotted as overlaid series, so workloads or tiers can
+be compared on one chart. The output is `build/results/benchmark/latency.png`.
+
 ## 6. Build and CI Integration
 
 - Tier 1 stays in the `jmh` source set. New budgets added to the

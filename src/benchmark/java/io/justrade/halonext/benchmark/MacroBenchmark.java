@@ -41,6 +41,8 @@ public final class MacroBenchmark {
     private final DataGenerator gen;
     private final byte[] value;
 
+    private LatencyStats lastLatency;
+
     public MacroBenchmark(
             final HaloDB db,
             final Path dir,
@@ -72,6 +74,11 @@ public final class MacroBenchmark {
             case COMPACTION -> compaction();
             case SOAK -> soak(durationSeconds);
         };
+    }
+
+    /** The aggregated latency histogram from the last latency workload, or null. */
+    public LatencyStats latencyOrNull() {
+        return lastLatency;
     }
 
     private Map<String, Object> fill(final boolean sequential) throws HaloDBException, IOException {
@@ -116,6 +123,7 @@ public final class MacroBenchmark {
         m.put("elapsed_s", round(elapsed, 3));
         m.put("throughput_ops_s", round(totalReads / elapsed, 0));
         m.put("read_amplification", 1);
+        lastLatency = agg;
         agg.report(m);
         return m;
     }
@@ -192,6 +200,7 @@ public final class MacroBenchmark {
         m.put("read_throughput_ops_s", round(totalReads / elapsed, 0));
         m.put("write_throughput_ops_s", round(writes.get() / elapsed, 0));
         m.put("read_amplification", 1);
+        lastLatency = agg;
         agg.report(m);
         addSizeAndAmp(m);
         return m;
@@ -288,6 +297,7 @@ public final class MacroBenchmark {
         m.put("read_throughput_ops_s", round(reads.get() / elapsed, 0));
         m.put("write_throughput_ops_s", round(writes.get() / elapsed, 0));
         m.put("note", "attach an allocation profiler (-prof gc / async-profiler) to verify zero steady-state GC");
+        lastLatency = agg;
         agg.report(m);
         addSizeAndAmp(m);
         return m;

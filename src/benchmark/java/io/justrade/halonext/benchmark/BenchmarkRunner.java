@@ -61,9 +61,19 @@ public final class BenchmarkRunner {
         try (HaloDB db = HaloDB.open(dir, options)) {
             final MacroBenchmark bench =
                     new MacroBenchmark(db, dir, records, valueSize, readThreads, numberOfReads, writeRate, gen);
+            final Path outputDir = Path.of("build", "results", "benchmark");
+            final String name = workload.name() + "-" + tier.name();
             final Map<String, Object> metrics = bench.run(workload, durationSeconds);
-            BenchmarkReport.emit(
-                    Path.of("build", "results", "benchmark"), workload.name() + "-" + tier.name(), metrics);
+            BenchmarkReport.emit(outputDir, name, metrics);
+
+            final LatencyStats latency = bench.latencyOrNull();
+            if (latency != null) {
+                final Path hgrm = outputDir.resolve(name + ".hgrm");
+                latency.writeDistribution(hgrm);
+                System.out.println("Latency distribution (hdr-plot format): " + hgrm);
+                System.out.println("Plot it with: hdr-plot --noversion --units us --output " + name + ".png --title \""
+                        + name + "\" " + hgrm);
+            }
         } finally {
             if (ephemeral) {
                 deleteRecursively(dir);
