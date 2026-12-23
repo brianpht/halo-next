@@ -12,7 +12,7 @@ written for Java 8 using JNA, Guava, and `sun.misc.Unsafe`) into a modern JDK 21
 engine named halo-next, rebuilt on the Agrona framework. The port preserves
 HaloDB's core design guarantees while modernizing its runtime, build, and
 concurrency primitives, and aligning the codebase with the allocation-conscious,
-single-writer, lock-free conventions in `.github/copilot-instructions.md`.
+single-writer, lock-free conventions in `AGENTS.md`.
 
 ### Core guarantees to preserve
 
@@ -68,7 +68,7 @@ JMockit + AssertJ; Maven build; Java 8.
 Adopt: Gradle + JDK 21, spotless, checkstyle, `-Werror`, JMH; single-writer /
 lock-free hot path; primitive collections only; flyweights over POJOs; off-heap
 counters; Mermaid diagrams, ASCII only; `/docs/decisions` as source of truth;
-local-only git. Full ruleset captured in `.github/copilot-instructions.md`.
+local-only git. Full ruleset captured in `AGENTS.md`.
 
 ## 3. Target Architecture
 
@@ -122,7 +122,8 @@ Goal: a buildable, lintable empty project matching the conventions.
 - Configure spotless, checkstyle (port `tmp/agrona/config/checkstyle`), `-Werror`.
 - Create package skeleton (`buffer`, `index`, `file`, `core`, `compaction`,
   `api`, `config`, `util`) and `src/jmh`.
-- Add `.github/copilot-instructions.md` (done), `/docs/decisions` ADR template,
+- Add `AGENTS.md` (done) plus `.github/copilot-instructions.md` pointer,
+  `/docs/decisions` ADR template,
   `NOTICE` with HaloDB (Oath) + Agrona attribution, Apache 2.0 `LICENSE`.
 - ADR-0001: final package name and module boundaries.
 - ADR-0002: keep on-disk format binary-compatible with HaloDB 0.5.x.

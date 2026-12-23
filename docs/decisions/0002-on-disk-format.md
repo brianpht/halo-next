@@ -10,7 +10,7 @@ HaloDB 0.5.x serializes every on-disk structure with `java.nio.ByteBuffer` using
 its default byte order (BIG-ENDIAN) and computes checksums with
 `java.util.zip.CRC32` (the standard, non-Castagnoli polynomial).
 
-The halo-next rules in `.github/copilot-instructions.md` mandate:
+The halo-next rules in `AGENTS.md` mandate:
 
 - Little-endian only (matches x86 / ARM native order and Agrona defaults).
 - All checksums MUST use Agrona `Crc32c` (hardware accelerated, Castagnoli).

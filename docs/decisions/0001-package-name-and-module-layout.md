@@ -8,7 +8,7 @@
 
 halo-next is a port of HaloDB (original package `com.oath.halodb`) onto JDK 21
 and the Agrona framework. We need a root package and a module layout that match
-the workspace structure defined in `.github/copilot-instructions.md` and the
+the workspace structure defined in `AGENTS.md` and the
 conventions of the sibling `justrade-io` projects (for example ledgerd uses
 `io.justrade.ledgerd`).
 

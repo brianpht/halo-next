@@ -16,8 +16,7 @@ The choice that was made, stated in the active voice.
 ## Consequences
 
 Positive, negative, and neutral outcomes. Note any impact on the performance
-budget, on-disk format compatibility, or the rules in
-`.github/copilot-instructions.md`.
+budget, on-disk format compatibility, or the rules in `AGENTS.md`.
 
 ## Alternatives Considered
 

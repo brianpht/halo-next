@@ -2,7 +2,7 @@
 
 > Status: Draft. Source of truth for benchmark scope. Pairs with ADR-0003
 > (perf baseline). Any hot-path number published here must respect the
-> Performance Budget in `.github/copilot-instructions.md`.
+> Performance Budget in `AGENTS.md`.
 
 ## 1. Goal
 
