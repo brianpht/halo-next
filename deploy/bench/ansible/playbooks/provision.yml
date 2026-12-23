@@ -66,6 +66,13 @@
         state: touch
         mode: "0644"
 
+    # HaloDB disabled read-ahead for the random-read benchmark so a get reads
+    # exactly one block (read amplification = 1); keep the comparison honest.
+    - name: Disable block-device read-ahead on the data device
+      ansible.builtin.command: "blockdev --setra 0 {{ data_device }}"
+      changed_when: false
+      failed_when: false
+
     - name: Disable transparent huge pages (tail-latency stability)
       ansible.builtin.shell: echo never > /sys/kernel/mm/transparent_hugepage/enabled
       changed_when: false

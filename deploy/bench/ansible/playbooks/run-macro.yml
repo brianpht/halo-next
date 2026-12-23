@@ -11,6 +11,7 @@
       environment:
         HALO_BENCH_RESULTS: "{{ results_dir }}"
         BENCH_THREADS: "{{ bench_threads }}"
+        BENCH_READS: "{{ bench_reads }}"
         TASKSET_CPUS: "{{ taskset_cpus }}"
         DROP_CACHES: "0"
       loop: "{{ macro_write_workloads }}"
@@ -22,6 +23,7 @@
       environment:
         HALO_BENCH_RESULTS: "{{ results_dir }}"
         BENCH_THREADS: "{{ bench_threads }}"
+        BENCH_READS: "{{ bench_reads }}"
         TASKSET_CPUS: "{{ taskset_cpus }}"
         DROP_CACHES: "1"
       loop: "{{ macro_latency_workloads }}"

@@ -13,12 +13,26 @@ nvme_device: auto
 
 # Macro workloads and tier. Write workloads prime the dataset; latency
 # workloads run cold (page cache dropped) and emit .hgrm for charting.
-tier: medium
+#
+# Apples-to-apples with the original HaloDB benchmark (benchmarks.md): 500M x
+# 1KB records (release tier), 32 read threads, 640M random reads, 500M random
+# updates, compaction threshold 0.50 (write amp ~2), read-ahead disabled.
+# Maps to HaloDB tests: FILL_SEQUENCE=T1, READ_RANDOM=T2, RANDOM_UPDATE=T3,
+# READ_AND_UPDATE=T5. FILL_RANDOM (T4) measures fill-into-empty and must run on
+# a fresh db_dir in its own pass, so it is not in the shared-dataset list below.
+# Downsize to tier: medium on i4i.xlarge for a cheaper IO-bound baseline.
+tier: release
 macro_write_workloads:
   - FILL_SEQUENCE
 macro_latency_workloads:
   - READ_RANDOM
+  - RANDOM_UPDATE
   - READ_AND_UPDATE
+
+# Random reads to issue for READ_RANDOM / READ_AND_UPDATE. HaloDB used 640M reads
+# over the 500M-record dataset (1.28x). FILL and RANDOM_UPDATE ignore this and
+# use the record count.
+bench_reads: 640000000
 
 # JMH full-rigor settings (not the quickBench smoke gate).
 jmh_forks: 3

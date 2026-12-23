@@ -12,6 +12,11 @@ publication-grade results (JMH JSON, macro JSON/markdown, HdrHistogram `.hgrm`,
 hdr-plot charts) and record them in ADR-0003. These become the numbers of
 record; the WSL numbers are superseded for gating.
 
+The host exists only to run benchmarks: it is short-lived, SSH-only, exposes no
+service port, runs no daemon, and is torn down after results are fetched. It is
+not a deployment target for halo-next the library - halo-next is embedded and
+has no server.
+
 halo-next is embedded, single-process, single-writer / multi-reader, and
 IO-bound (read amplification = 1, sequential append). The host MUST use local
 NVMe instance storage for the DB directory; network storage distorts IO-bound
@@ -28,11 +33,27 @@ benchmarking. Deploy credentials are host-access keys only, and they are ready.
 
 ## 3. Target host
 
-- One storage-optimized instance with NVMe instance store, e.g. AWS
-  `i4i.xlarge` / `i3en.xlarge` / `c6id.xlarge`. No burstable (`t3`) or EBS-only
-  shapes.
+Size the host to the apples-to-apples comparison with the original HaloDB
+benchmark (`tmp/HaloDB/docs/benchmarks.md`): 500M x 1KB records (~500 GB),
+which is the halo-next `release` tier.
+
+- RAM is the binding constraint, not disk. The whole key set lives in the
+  off-heap index: per entry `next(8) + hash(8) + keyLen(1) + meta(20) + key(8)`
+  = 45 bytes, plus the bucket table sized to `2x` records. For 500M keys that is
+  ~27-32 GB of entries + ~8 GB of buckets = ~35-40 GB off-heap, which must fit
+  alongside the page cache. The original HaloDB box had 128 GB RAM; match it.
+- Default shape: AWS `i4i.4xlarge` (16 vCPU, 128 GB RAM, a single 3.75 TB NVMe
+  instance-store drive). One drive keeps the auto-detect mount simple (no RAID).
+  No burstable (`t3`) or EBS-only shapes.
+- CPU parity caveat: HaloDB used 24 cores / 48 threads. `i4i.4xlarge` has 16
+  vCPU, so absolute read throughput will be lower; step up to `i4i.12xlarge`
+  (48 vCPU) for full thread parity if the budget allows (multi-drive shapes need
+  RAID0 across the instance-store drives first).
+- Smaller tiers (`smoke` / `small` / `medium`) can downsize to `i4i.xlarge` to
+  cut cost; those do not hold a 500M-key index.
 - Single AZ, no placement group.
-- Pin instance type and record the exact type and kernel with every result set.
+- Pin instance type and record the exact type, vCPU, RAM, and kernel with every
+  result set.
 
 ```mermaid
 flowchart LR
@@ -102,18 +123,33 @@ No systemd services; benchmark runs are one-shot commands from the run playbooks
 - `run-jmh.yml`: full-rigor JMH (not `-PquickBench`) - multiple forks, warmup +
   measurement iterations, `-prof gc`. Enforces the ADR-0003 budgets as the
   authoritative gate. Writes `results/jmh/results.json`.
-- `run-macro.yml`: runs the macro tiers in order, each pinned with `taskset`,
-  dropping the page cache between IO-bound tiers
-  (`echo 3 > /proc/sys/vm/drop_caches`) for honest cold-read numbers:
-  - `smoke` and `small` for sanity, then `medium` for the baseline of record;
-    `release` (500M x 1KB ~ 500 GB) only if the NVMe has capacity.
+- `run-macro.yml`: runs the macro workloads in order against one shared dataset
+  on NVMe, each pinned with `taskset`, dropping the page cache before the
+  cold-read workloads (`echo 3 > /proc/sys/vm/drop_caches`) for honest cold-read
+  numbers. Read-ahead is disabled at provision time (`blockdev --setra 0`) so a
+  `get` reads exactly one block, matching HaloDB's random-read setup.
+- Apples-to-apples mapping to the original HaloDB tests
+  (`tmp/HaloDB/docs/benchmarks.md`), at the `release` tier (500M x 1KB), 32 read
+  threads, 640M random reads, 500M random updates, compaction threshold 0.50:
+
+  | HaloDB test | halo-next workload | In shared-dataset run |
+  |-------------|--------------------|-----------------------|
+  | T1 Fill Sequential | `FILL_SEQUENCE` (prime) | yes |
+  | T2 Random Read (640M) | `READ_RANDOM` (`bench_reads=640M`) | yes, cold |
+  | T3 Random Update (500M) | `RANDOM_UPDATE` | yes |
+  | T5 Read + Update (640M) | `READ_AND_UPDATE` | yes, cold |
+  | T4 Fill Random | `FILL_RANDOM` | separate fresh `db_dir` pass |
+
+  T4 measures fill-into-empty in random key order, so it must run on an empty
+  directory in its own pass (point `db_dir` at a fresh path); it is intentionally
+  excluded from the shared-dataset list.
   - Latency workloads (`READ_RANDOM`, `READ_AND_UPDATE`, `SOAK`) emit `.hgrm`.
   - `SOAK` runs under an allocation profiler to assert zero steady-state GC.
 - GC strategy: ZGC / Shenandoah for operational windows; Epsilon + sized heap
   for zero-GC measurement windows.
 
-Each run records instance type, kernel, JDK build, mount options, and
-`drop_caches` state alongside the numbers.
+Each run records instance type, vCPU, RAM, kernel, JDK build, mount options,
+read-ahead state, and `drop_caches` state alongside the numbers.
 
 ## 8. Collect and record
 
@@ -159,7 +195,10 @@ runs against a real host when the benchmark window opens.
 
 - Cloud vs bare metal: a fixed bare-metal box gives the most stable tails; the
   Terraform path is for convenience and repeatability. Decide per budget.
-- `release` tier (500 GB) requires a large NVMe; confirm instance store size
-  before enabling it, else cap at `medium`.
+- `release` tier (500M x 1KB): RESOLVED. The binding constraint is RAM for the
+  ~35-40 GB off-heap index, not disk; the default host is `i4i.4xlarge`
+  (128 GB RAM, single 3.75 TB NVMe), matching the HaloDB 128 GB box. Step up to
+  `i4i.12xlarge` for 48-thread CPU parity, or cap at `medium` on `i4i.xlarge`
+  for a cheaper IO-bound baseline.
 - Whether to vendor async-profiler into the tarball for on-host SOAK flame
   graphs, or keep profiling operator-side.

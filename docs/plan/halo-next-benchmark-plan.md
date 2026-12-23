@@ -141,9 +141,12 @@ benchmark host.
 | `medium` | 50 M | 1 KB | ~50 GB | benchmark host, IO-bound |
 | `release` | 500 M | 1 KB | ~500 GB | dedicated host, matches HaloDB paper |
 
-Tier selected via a gradle property, e.g. `-Pworkload=smoke`. Read-ahead
-disabled for read tiers to measure true random-read amplification (document the
-`blockdev`/mount note in the run README, not enforced by code).
+Tier selected via a gradle property, e.g. `-Pworkload=smoke`. For the
+apples-to-apples comparison with HaloDB, the `release` tier runs with 640M
+random reads (HaloDB issued 640M reads over the 500M-record dataset) and 500M
+random updates. Read-ahead is disabled on the benchmark host at provision time
+(`blockdev --setra 0`, wired into the Ansible `provision.yml`) to measure true
+random-read amplification; on a dev box it is a manual `blockdev`/mount note.
 
 ## 5. Metrics and Reporting
 
@@ -246,11 +249,20 @@ be compared on one chart. The output is `build/results/benchmark/latency.png`.
      one-shot per file (poor JMH fit) and especially noisy on WSL.
 
 6. Phase 6 - Baseline capture and ADR
-   - Run `medium` tier on the benchmark host, record numbers, update ADR-0003
-     (or a new ADR) with macro baselines and the regression threshold.
+   - Run the `medium` tier on the benchmark host for the IO-bound baseline of
+     record, and the `release` tier (500M x 1KB) for the apples-to-apples
+     comparison with the HaloDB paper (T1 fill sequential, T2 640M random reads,
+     T3 500M random updates, T4 fill random, T5 read + update). Record numbers,
+     update ADR-0003 (or a new ADR) with macro baselines and the regression
+     threshold.
+   - The `release` tier holds a 500M-key off-heap index (~35-40 GB), so the host
+     must have HaloDB-class RAM (~128 GB, e.g. `i4i.4xlarge`); the index RAM is
+     the binding constraint, not disk.
    - Deployment of the benchmark host (dedicated Linux, local NVMe) is specified
      in [halo-next-benchmark-deploy-plan.md](halo-next-benchmark-deploy-plan.md),
-     modeled on the justrade `deploy/aws` reference.
+     modeled on the justrade `deploy/aws` reference. The host is benchmark-only
+     (SSH-only, no service, ephemeral); halo-next itself is embedded and is not
+     deployed as a server.
 
 ## 8. Open Questions
 

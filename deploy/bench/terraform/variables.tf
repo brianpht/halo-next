@@ -11,9 +11,15 @@ variable "az" {
 }
 
 variable "instance_type" {
-  description = "Storage-optimized shape with local NVMe instance store (not EBS-only, not burstable)."
+  # The release tier (500M records) holds its whole key set in the off-heap
+  # index: ~45 B/entry data + bucket table sized to 2x records, so ~35-40 GB of
+  # RAM for 500M keys. The host must fit that plus page cache, matching the
+  # original HaloDB 128 GB box. i4i.4xlarge gives 128 GB RAM and a single
+  # 3.75 TB NVMe drive (no RAID needed by the auto-detect provisioning). Smaller
+  # tiers (smoke/small/medium) can downsize to i4i.xlarge to cut cost.
+  description = "Storage-optimized shape with local NVMe instance store (not EBS-only, not burstable). Release tier needs ~128 GB RAM for the 500M-key index (HaloDB parity); i4i.4xlarge is the single-drive match."
   type        = string
-  default     = "i4i.xlarge"
+  default     = "i4i.4xlarge"
 }
 
 variable "subnet_cidr" {
