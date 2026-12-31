@@ -35,6 +35,8 @@ abstract class AbstractIndexSegment {
 
     static final int MAX_TABLE_SIZE = 1 << 30;
 
+    private static final int MAX_KEY_LENGTH = 255;
+
     private static final long BUCKET_BYTES = Long.BYTES;
 
     private static final VarHandle LOCK;
@@ -267,6 +269,53 @@ abstract class AbstractIndexSegment {
 
     final int size() {
         return size;
+    }
+
+    /**
+     * Visits every live entry under the segment lock. Copies each key into a shared
+     * scratch array, so the entry data is valid only for the duration of the callback.
+     */
+    final void forEach(final IndexEntryConsumer consumer) {
+        acquire();
+        try {
+            final byte[] scratchKey = new byte[MAX_KEY_LENGTH];
+            final RecordLocation location = new RecordLocation();
+            for (int b = 0; b < tableSize; b++) {
+                for (long cur = Mem.getLong(tableAddr + (long) b * BUCKET_BYTES);
+                        cur != 0;
+                        cur = Mem.getLong(cur + ENTRY_NEXT)) {
+                    final int keyLength = keyLen(cur);
+                    Mem.copyToArray(cur + ENTRY_KEY, scratchKey, 0, keyLength);
+                    location.readFrom(cur + ENTRY_META);
+                    consumer.accept(
+                            scratchKey,
+                            keyLength,
+                            location.fileId(),
+                            location.valueOffset(),
+                            location.valueSize(),
+                            location.sequenceNumber());
+                }
+            }
+        } finally {
+            release();
+        }
+    }
+
+    /** Frees every entry and empties the table, keeping the current table allocation. */
+    final void clear() {
+        acquire();
+        try {
+            if (tableAddr == 0) {
+                return;
+            }
+            releaseAllEntries();
+            for (int b = 0; b < tableSize; b++) {
+                Mem.putLong(tableAddr + (long) b * BUCKET_BYTES, 0);
+            }
+            size = 0;
+        } finally {
+            release();
+        }
     }
 
     final void close() {

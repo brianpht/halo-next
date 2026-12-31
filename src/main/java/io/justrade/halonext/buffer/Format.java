@@ -37,5 +37,8 @@ public final class Format {
     /** Format version written into the catalog header and file descriptors. */
     public static final int CATALOG_VERSION = 1;
 
+    /** Format version written into the index checkpoint header. */
+    public static final int CHECKPOINT_VERSION = 1;
+
     private Format() {}
 }

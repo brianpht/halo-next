@@ -21,6 +21,7 @@ public final class FileNames {
     public static final String REPAIR_EXTENSION = ".repair";
     public static final String META_FILE = "META";
     public static final String CATALOG_FILE = "CATALOG";
+    public static final String CHECKPOINT_FILE = "INDEX.checkpoint";
 
     public static final Pattern DATA_FILE_PATTERN = Pattern.compile("([0-9]+)\\.data(c)?");
     public static final Pattern INDEX_FILE_PATTERN = Pattern.compile("([0-9]+)\\.index");

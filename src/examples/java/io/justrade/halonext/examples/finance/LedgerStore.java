@@ -93,8 +93,9 @@ public final class LedgerStore implements AutoCloseable {
             throw new HaloDBException("no such destination account: " + toId);
         }
         if (from.balanceMinor() < amountMinor) {
-            throw new HaloDBException("insufficient funds in " + fromId + ": have "
-                    + AccountState.formatMinor(from.balanceMinor()) + ", need " + AccountState.formatMinor(amountMinor));
+            throw new HaloDBException(
+                    "insufficient funds in " + fromId + ": have " + AccountState.formatMinor(from.balanceMinor())
+                            + ", need " + AccountState.formatMinor(amountMinor));
         }
         final long now = System.currentTimeMillis();
         // Single-writer engine: these two puts are serialized, so the pair is applied

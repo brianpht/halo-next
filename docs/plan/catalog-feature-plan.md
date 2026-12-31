@@ -1,9 +1,9 @@
 # halo-next Catalog Feature Plan
 
-Status: Accepted (Sprints 0 - 3 delivered; Sprints 4 - 5 proposed)
+Status: Accepted (Sprints 0 - 5 delivered)
 Owner: halo-next
 Last updated: 2026-12-31
-Source of truth for architectural decisions: `/docs/decisions` (see ADR-0009)
+Source of truth for architectural decisions: `/docs/decisions` (see ADR-0009, ADR-0011)
 
 ## 1. Goal
 
@@ -14,8 +14,9 @@ future recovery acceleration, and external tooling, without regressing any core
 invariant (read amplification = 1, zero hot-path allocation, single-writer).
 
 This document plans the work as a sequence of sprints. Sprints 0 - 3 describe the
-delivered implementation (PR introducing `core.Catalog`); Sprints 4 - 5 are the
-proposed follow-on work that this foundation unlocks.
+delivered catalog implementation (`core.Catalog`); Sprints 4 - 5 build on it and are
+now delivered too: fast recovery from an index checkpoint (ADR-0011) and read-only
+catalog tooling plus snapshot integration.
 
 ## 2. Background and Motivation
 
@@ -138,8 +139,8 @@ state) is untouched.
 | C1        | Catalog core delivered             | 1       | Catalog + flyweight, unit and property tests    |
 | C2        | Engine integration and query       | 2       | Lifecycle wiring, reconcile-on-open, query API  |
 | C3        | Testing and validation             | 3       | Integration tests green; JMH within budget      |
-| C4        | Fast recovery (proposed)           | 4       | Open-time replay reduced using catalog          |
-| C5        | Tooling and snapshot (proposed)    | 5       | Catalog CLI; snapshot includes catalog          |
+| C4        | Fast recovery                      | 4       | Open-time replay reduced using catalog          |
+| C5        | Tooling and snapshot               | 5       | Catalog CLI; snapshot includes catalog          |
 
 ## 6. Sprints
 
@@ -224,37 +225,41 @@ ADR-0003 budget).
 
 Acceptance: all gates pass with zero warnings; tail-latency budget not regressed.
 
-### Sprint 4 - Fast recovery from the catalog (C4) - PROPOSED
+### Sprint 4 - Fast recovery from the catalog (C4) - DELIVERED
 
 Goal: use the catalog to reduce open-time work, safely.
 
-- Persist enough index state (or an index checkpoint) so the off-heap index can be
-  reconstructed without full index-file replay for cleanly closed files.
-- On a clean shutdown with a valid catalog, skip or shrink replay for files whose
-  descriptor and index checkpoint verify; fall back to full replay on any mismatch
-  or dirty shutdown.
-- Keep correctness fallback: any verification failure triggers the current
-  authoritative replay path.
+- A whole-index checkpoint (`core.IndexCheckpoint`, `INDEX.checkpoint`) is written on
+  clean close so the off-heap index can be reconstructed without full index-file
+  replay (ADR-0011).
+- On a clean shutdown (`META`) with the checkpoint enabled, open loads the checkpoint
+  and skips index and tombstone replay; per-file stale accounting is restored from the
+  catalog. Any header/chunk CRC mismatch, entry-count mismatch, or reference to a
+  missing data file falls back to full replay.
+- Correctness fallback: any verification failure clears the partially loaded index and
+  triggers the authoritative replay path; a dirty shutdown never trusts the checkpoint.
 
-Deliverables: a recovery-acceleration ADR; a reopen benchmark (time to open a large
-dataset) showing the reduction; crash tests proving identical post-reopen reads.
+Deliverables: ADR-0011; `IndexCheckpointTest` (round-trip, corruption, unknown file id,
+empty, missing) and `FastRecoveryIT` (recover from the checkpoint alone after deleting
+index/tombstone files; overwrites and deletes survive; corrupt checkpoint falls back to
+replay; checkpoint consumed on open and rewritten on close; disabled option).
 
-Acceptance: no correctness regression under crash injection; measurable open-time
-improvement on a cleanly closed large dataset.
+Acceptance: no correctness regression (full suite green, including crash-injection);
+reopen rebuilds the index from one sequential read instead of full-history replay.
 
-Risks: highest-risk sprint; gated behind explicit verification and fallback.
-
-### Sprint 5 - Tooling and snapshot integration (C5) - PROPOSED
+### Sprint 5 - Tooling and snapshot integration (C5) - DELIVERED
 
 Goal: operator-facing value on top of the catalog.
 
-- An `ArchiveTool`-style read-only CLI: `describe` (list descriptors) and `verify`
-  (check CRCs and cross-check against on-disk files).
-- Include the `CATALOG` file in snapshots, or regenerate it deterministically for a
-  snapshot, so a snapshot carries its descriptors.
-- Optional: surface aggregate catalog stats in `HaloDBStats`.
+- An `ArchiveTool`-style read-only CLI (`tool.CatalogTool`, backed by the public
+  `core.CatalogReader`): `describe` (list descriptors and the matching data-file size)
+  and `verify` (report corrupt slots and cross-check each descriptor's data file
+  exists and is at least its recorded total; non-zero exit on failure).
+- Snapshots now include the `CATALOG` file, so a snapshot carries its descriptors; a
+  snapshot opened as a fresh engine still reconciles the catalog from replay.
 
-Deliverables: CLI with tests; snapshot catalog consistency test.
+Deliverables: `CatalogToolIT` (describe, verify pass, verify fail on a missing data
+file, usage) and `CatalogIT.snapshotIncludesCatalogAndOpensConsistently`.
 
 Acceptance: CLI output matches the live query on a populated directory; snapshot
 opened as a fresh engine remains consistent.

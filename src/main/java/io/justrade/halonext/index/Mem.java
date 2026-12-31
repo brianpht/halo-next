@@ -47,6 +47,11 @@ final class Mem {
         UnsafeApi.copyMemory(src, ARRAY_BASE_OFFSET + srcPos, null, destAddr, length);
     }
 
+    /** Copies {@code length} bytes from off-heap memory into an on-heap array. */
+    static void copyToArray(final long srcAddr, final byte[] dst, final int dstPos, final int length) {
+        UnsafeApi.copyMemory(null, srcAddr, dst, ARRAY_BASE_OFFSET + dstPos, length);
+    }
+
     /**
      * Compares {@code length} bytes of an on-heap key against an off-heap key region.
      * Reads in 8-byte chunks (native order on both sides) with a byte-wise tail.
