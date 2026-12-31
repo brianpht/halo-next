@@ -5,6 +5,7 @@
 
 package io.justrade.halonext.file;
 
+import io.justrade.halonext.config.SyncLevel;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -61,10 +62,10 @@ public class FileBenchmark {
         value = new byte[VALUE_SIZE];
 
         // File 0 is the append target; a huge cap keeps a short run from rolling.
-        writeFile = DataFile.create(dir, 0, Integer.MAX_VALUE, FLUSH_BYTES, false);
+        writeFile = DataFile.create(dir, 0, Integer.MAX_VALUE, FLUSH_BYTES, false, SyncLevel.DATA);
 
         // File 1 is prepopulated, then reopened read-only for the random-read path.
-        final DataFile src = DataFile.create(dir, 1, Integer.MAX_VALUE, FLUSH_BYTES, false);
+        final DataFile src = DataFile.create(dir, 1, Integer.MAX_VALUE, FLUSH_BYTES, false, SyncLevel.DATA);
         valueOffsets = new int[READ_RECORDS];
         final int headerAndKey = io.justrade.halonext.buffer.RecordFlyweight.HEADER_LENGTH + key.length;
         for (int i = 0; i < READ_RECORDS; i++) {

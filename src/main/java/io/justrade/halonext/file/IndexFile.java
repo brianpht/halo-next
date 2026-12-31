@@ -7,6 +7,7 @@ package io.justrade.halonext.file;
 
 import io.justrade.halonext.buffer.Format;
 import io.justrade.halonext.buffer.IndexEntryFlyweight;
+import io.justrade.halonext.config.SyncLevel;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -26,6 +27,7 @@ public final class IndexFile implements AutoCloseable {
     private final FileChannel channel;
     private final long flushDataSizeBytes;
     private final boolean syncWrite;
+    private final SyncLevel syncLevel;
 
     private final AppendBuffer appendBuffer = new AppendBuffer();
     private final IndexEntryFlyweight entry = new IndexEntryFlyweight();
@@ -37,27 +39,33 @@ public final class IndexFile implements AutoCloseable {
             final Path path,
             final FileChannel channel,
             final long flushDataSizeBytes,
-            final boolean syncWrite) {
+            final boolean syncWrite,
+            final SyncLevel syncLevel) {
         this.fileId = fileId;
         this.path = path;
         this.channel = channel;
         this.flushDataSizeBytes = flushDataSizeBytes;
         this.syncWrite = syncWrite;
+        this.syncLevel = syncLevel;
     }
 
     public static IndexFile create(
-            final Path dir, final int fileId, final long flushDataSizeBytes, final boolean syncWrite)
+            final Path dir,
+            final int fileId,
+            final long flushDataSizeBytes,
+            final boolean syncWrite,
+            final SyncLevel syncLevel)
             throws IOException {
         final Path file = dir.resolve(FileNames.indexFile(fileId));
         final FileChannel channel = FileChannel.open(
                 file, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.READ);
-        return new IndexFile(fileId, file, channel, flushDataSizeBytes, syncWrite);
+        return new IndexFile(fileId, file, channel, flushDataSizeBytes, syncWrite, syncLevel);
     }
 
     public static IndexFile openForRead(final Path dir, final int fileId) throws IOException {
         final Path file = dir.resolve(FileNames.indexFile(fileId));
         final FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
-        return new IndexFile(fileId, file, channel, -1, false);
+        return new IndexFile(fileId, file, channel, -1, false, SyncLevel.NONE);
     }
 
     public int fileId() {
@@ -90,7 +98,7 @@ public final class IndexFile implements AutoCloseable {
     }
 
     public void flush() throws IOException {
-        channel.force(true);
+        syncLevel.force(channel);
         unflushedBytes = 0;
     }
 

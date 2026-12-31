@@ -22,6 +22,8 @@ public final class HaloDBOptions {
     private boolean cleanUpInMemoryIndexOnClose = true;
     private boolean markFileEnabled = true;
     private long markFileTimeoutMs = 10_000;
+    private SyncLevel dataSyncLevel = SyncLevel.DATA;
+    private SyncLevel catalogSyncLevel = SyncLevel.METADATA;
 
     public int getMaxFileSize() {
         return maxFileSize;
@@ -129,6 +131,34 @@ public final class HaloDBOptions {
      */
     public HaloDBOptions setMarkFileTimeoutMs(final long markFileTimeoutMs) {
         this.markFileTimeoutMs = markFileTimeoutMs;
+        return this;
+    }
+
+    public SyncLevel getDataSyncLevel() {
+        return dataSyncLevel;
+    }
+
+    /**
+     * Durability level for data files. Controls what a data-file flush forces to
+     * disk; defaults to {@link SyncLevel#DATA}. See {@link SyncLevel}.
+     */
+    public HaloDBOptions setDataSyncLevel(final SyncLevel dataSyncLevel) {
+        this.dataSyncLevel = dataSyncLevel;
+        return this;
+    }
+
+    public SyncLevel getCatalogSyncLevel() {
+        return catalogSyncLevel;
+    }
+
+    /**
+     * Durability level for the recovery-critical index and tombstone files.
+     * Defaults to {@link SyncLevel#METADATA} so metadata survives independently of
+     * the data files. Setting this weaker than {@link #getDataSyncLevel()} is not
+     * recommended: recovery replays these files to rebuild the index.
+     */
+    public HaloDBOptions setCatalogSyncLevel(final SyncLevel catalogSyncLevel) {
+        this.catalogSyncLevel = catalogSyncLevel;
         return this;
     }
 }

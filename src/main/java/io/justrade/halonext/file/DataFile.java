@@ -7,6 +7,7 @@ package io.justrade.halonext.file;
 
 import io.justrade.halonext.buffer.Format;
 import io.justrade.halonext.buffer.RecordFlyweight;
+import io.justrade.halonext.config.SyncLevel;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -27,6 +28,7 @@ public final class DataFile implements AutoCloseable {
     private final int maxFileSize;
     private final long flushDataSizeBytes;
     private final boolean syncWrite;
+    private final SyncLevel syncLevel;
 
     private final AppendBuffer appendBuffer = new AppendBuffer();
     private final RecordFlyweight record = new RecordFlyweight();
@@ -41,6 +43,7 @@ public final class DataFile implements AutoCloseable {
             final int maxFileSize,
             final long flushDataSizeBytes,
             final boolean syncWrite,
+            final SyncLevel syncLevel,
             final int initialOffset) {
         this.fileId = fileId;
         this.path = path;
@@ -48,6 +51,7 @@ public final class DataFile implements AutoCloseable {
         this.maxFileSize = maxFileSize;
         this.flushDataSizeBytes = flushDataSizeBytes;
         this.syncWrite = syncWrite;
+        this.syncLevel = syncLevel;
         this.writeOffset = initialOffset;
     }
 
@@ -57,19 +61,20 @@ public final class DataFile implements AutoCloseable {
             final int fileId,
             final int maxFileSize,
             final long flushDataSizeBytes,
-            final boolean syncWrite)
+            final boolean syncWrite,
+            final SyncLevel syncLevel)
             throws IOException {
         final Path file = dir.resolve(FileNames.dataFile(fileId));
         final FileChannel channel = FileChannel.open(
                 file, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE);
-        return new DataFile(fileId, file, channel, maxFileSize, flushDataSizeBytes, syncWrite, 0);
+        return new DataFile(fileId, file, channel, maxFileSize, flushDataSizeBytes, syncWrite, syncLevel, 0);
     }
 
     /** Opens an existing data file for reading. */
     public static DataFile openForRead(final Path dir, final int fileId) throws IOException {
         final Path file = dir.resolve(FileNames.dataFile(fileId));
         final FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
-        return new DataFile(fileId, file, channel, Integer.MAX_VALUE, -1, false, (int) channel.size());
+        return new DataFile(fileId, file, channel, Integer.MAX_VALUE, -1, false, SyncLevel.NONE, (int) channel.size());
     }
 
     public int fileId() {
@@ -139,7 +144,7 @@ public final class DataFile implements AutoCloseable {
     }
 
     public void flush() throws IOException {
-        channel.force(false);
+        syncLevel.force(channel);
         unflushedBytes = 0;
     }
 

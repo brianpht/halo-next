@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.justrade.halonext.config.SyncLevel;
 import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,12 +21,12 @@ class DbDirectoryIT {
         final DbDirectory directory = DbDirectory.open(dir);
         assertFalse(directory.metaFileExists());
 
-        try (DataFile d2 = DataFile.create(dir, 2, Integer.MAX_VALUE, -1, false);
-                DataFile d0 = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false);
-                DataFile d10 = DataFile.create(dir, 10, Integer.MAX_VALUE, -1, false);
-                IndexFile i0 = IndexFile.create(dir, 0, -1, false);
-                IndexFile i2 = IndexFile.create(dir, 2, -1, false);
-                TombstoneFile t5 = TombstoneFile.create(dir, 5, Integer.MAX_VALUE, -1, false)) {
+        try (DataFile d2 = DataFile.create(dir, 2, Integer.MAX_VALUE, -1, false, SyncLevel.DATA);
+                DataFile d0 = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false, SyncLevel.DATA);
+                DataFile d10 = DataFile.create(dir, 10, Integer.MAX_VALUE, -1, false, SyncLevel.DATA);
+                IndexFile i0 = IndexFile.create(dir, 0, -1, false, SyncLevel.METADATA);
+                IndexFile i2 = IndexFile.create(dir, 2, -1, false, SyncLevel.METADATA);
+                TombstoneFile t5 = TombstoneFile.create(dir, 5, Integer.MAX_VALUE, -1, false, SyncLevel.METADATA)) {
             d2.appendRecord(new byte[] {1}, new byte[] {2}, 1L);
             d0.appendRecord(new byte[] {1}, new byte[] {2}, 1L);
             d10.appendRecord(new byte[] {1}, new byte[] {2}, 1L);
