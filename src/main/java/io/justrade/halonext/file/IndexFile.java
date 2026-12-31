@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 /**
@@ -83,6 +84,36 @@ public final class IndexFile implements AutoCloseable {
                 .recordOffset(recordOffset)
                 .sequenceNumber(sequenceNumber);
         encode.putBytes(fly.keyOffset(), key);
+        fly.storeChecksum();
+
+        writeFully(appendBuffer.readyForWrite(entryLength));
+        unflushedBytes += entryLength;
+        if (syncWrite || (flushDataSizeBytes >= 0 && unflushedBytes > flushDataSizeBytes)) {
+            flush();
+        }
+    }
+
+    /**
+     * Writes an index entry whose key is copied directly from a direct buffer region,
+     * so the compaction path never materializes the key on the heap.
+     */
+    public void write(
+            final DirectBuffer keyBuffer,
+            final int keyOffset,
+            final int keySize,
+            final int recordSize,
+            final int recordOffset,
+            final long sequenceNumber)
+            throws IOException {
+        final int entryLength = IndexEntryFlyweight.HEADER_LENGTH + keySize;
+        final UnsafeBuffer encode = appendBuffer.buffer(entryLength);
+        final IndexEntryFlyweight fly = entry.wrap(encode, 0);
+        fly.version(Format.INDEX_FILE_VERSION)
+                .keySize(keySize)
+                .recordSize(recordSize)
+                .recordOffset(recordOffset)
+                .sequenceNumber(sequenceNumber);
+        encode.putBytes(fly.keyOffset(), keyBuffer, keyOffset, keySize);
         fly.storeChecksum();
 
         writeFully(appendBuffer.readyForWrite(entryLength));

@@ -13,6 +13,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import org.agrona.DirectBuffer;
 import org.agrona.concurrent.UnsafeBuffer;
 
 /**
@@ -126,6 +127,24 @@ public final class DataFile implements AutoCloseable {
     }
 
     /**
+     * Appends {@code length} already-encoded record bytes copied verbatim from
+     * {@code src} at {@code offset}, and returns the offset at which they were written.
+     * Used by compaction to migrate a record buffer-to-buffer without decoding it, so no
+     * key or value array is allocated. The source bytes are a valid, checksummed record,
+     * so the copy is byte-identical and needs no re-checksum.
+     */
+    public int appendRawRecord(final DirectBuffer src, final int offset, final int length) throws IOException {
+        final UnsafeBuffer encode = appendBuffer.buffer(length);
+        encode.putBytes(0, src, offset, length);
+        writeFully(appendBuffer.readyForWrite(length));
+        final int recordOffset = writeOffset;
+        writeOffset += length;
+        unflushedBytes += length;
+        flushIfNeeded();
+        return recordOffset;
+    }
+
+    /**
      * Reads a full record at {@code recordOffset} into {@code dst} (which must be a
      * direct buffer) and returns the record length. Wrap a {@link RecordFlyweight}
      * over {@code dst} at offset 0 to verify the checksum and read fields.
@@ -193,6 +212,7 @@ public final class DataFile implements AutoCloseable {
         private final RecordFlyweight record = new RecordFlyweight();
         private int position;
         private int recordStart;
+        private int recordLength;
 
         RecordIterator(final UnsafeBuffer buffer) {
             this.buffer = buffer;
@@ -204,17 +224,33 @@ public final class DataFile implements AutoCloseable {
                 return false;
             }
             final RecordFlyweight fly = record.wrap(buffer, position);
-            final int recordLength = RecordFlyweight.HEADER_LENGTH + fly.keySize() + fly.valueSize();
-            if (position + recordLength > limit || !fly.verifyChecksum()) {
+            final int length = RecordFlyweight.HEADER_LENGTH + fly.keySize() + fly.valueSize();
+            if (position + length > limit || !fly.verifyChecksum()) {
                 return false;
             }
             recordStart = position;
-            position += recordLength;
+            recordLength = length;
+            position += length;
             return true;
         }
 
         public int recordOffset() {
             return recordStart;
+        }
+
+        /** Total byte length of the current record (header + key + value). */
+        public int recordLength() {
+            return recordLength;
+        }
+
+        /** The direct buffer holding the current record; valid for the life of the iterator. */
+        public UnsafeBuffer buffer() {
+            return buffer;
+        }
+
+        /** Absolute offset of the current record's key within {@link #buffer()}. */
+        public int keyOffset() {
+            return record.keyOffset();
         }
 
         public int keySize() {

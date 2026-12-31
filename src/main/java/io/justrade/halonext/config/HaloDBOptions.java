@@ -24,6 +24,8 @@ public final class HaloDBOptions {
     private long markFileTimeoutMs = 10_000;
     private SyncLevel dataSyncLevel = SyncLevel.DATA;
     private SyncLevel catalogSyncLevel = SyncLevel.METADATA;
+    private boolean useMemoryPool;
+    private int fixedKeySize;
 
     public int getMaxFileSize() {
         return maxFileSize;
@@ -159,6 +161,36 @@ public final class HaloDBOptions {
      */
     public HaloDBOptions setCatalogSyncLevel(final SyncLevel catalogSyncLevel) {
         this.catalogSyncLevel = catalogSyncLevel;
+        return this;
+    }
+
+    public boolean isUseMemoryPool() {
+        return useMemoryPool;
+    }
+
+    /**
+     * Allocates index entries from fixed-slot memory-pool chunks instead of a malloc
+     * per key, giving predictable memory and zero fragmentation. Requires a
+     * {@link #setFixedKeySize(int) fixedKeySize} that bounds every key; enable only for
+     * workloads with a uniform, known key length. Defaults to off (the chained
+     * strategy, which accepts any key length in [1, 255]).
+     */
+    public HaloDBOptions setUseMemoryPool(final boolean useMemoryPool) {
+        this.useMemoryPool = useMemoryPool;
+        return this;
+    }
+
+    public int getFixedKeySize() {
+        return fixedKeySize;
+    }
+
+    /**
+     * Maximum key size, in bytes, for the memory-pool index strategy (see
+     * {@link #setUseMemoryPool(boolean)}). Every key must fit in this many bytes; a
+     * longer key is rejected. Ignored when the memory pool is off.
+     */
+    public HaloDBOptions setFixedKeySize(final int fixedKeySize) {
+        this.fixedKeySize = fixedKeySize;
         return this;
     }
 }

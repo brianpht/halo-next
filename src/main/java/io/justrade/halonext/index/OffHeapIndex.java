@@ -5,6 +5,8 @@
 
 package io.justrade.halonext.index;
 
+import org.agrona.DirectBuffer;
+
 /**
  * Off-heap, segmented hash index from a byte-array key to a {@link RecordLocation}
  * (fileId, valueOffset, valueSize, sequenceNumber). All keys and metadata live in
@@ -23,13 +25,23 @@ public final class OffHeapIndex implements AutoCloseable {
     private static final float DEFAULT_LOAD_FACTOR = 0.75f;
     private static final int MIN_SEGMENT_CAPACITY = 16;
 
-    private final IndexSegment[] segments;
+    private final AbstractIndexSegment[] segments;
     private final int segmentShift;
     private final int segmentMask;
     private final NativeAllocator allocator;
 
     public OffHeapIndex(final long numberOfRecords) {
-        this(numberOfRecords, defaultSegmentCount(), DEFAULT_LOAD_FACTOR, new NativeAllocator());
+        this(numberOfRecords, false, 0);
+    }
+
+    public OffHeapIndex(final long numberOfRecords, final boolean useMemoryPool, final int fixedKeySize) {
+        this(
+                numberOfRecords,
+                defaultSegmentCount(),
+                DEFAULT_LOAD_FACTOR,
+                new NativeAllocator(),
+                useMemoryPool,
+                fixedKeySize);
     }
 
     public OffHeapIndex(
@@ -37,14 +49,29 @@ public final class OffHeapIndex implements AutoCloseable {
             final int segmentCount,
             final float loadFactor,
             final NativeAllocator allocator) {
+        this(numberOfRecords, segmentCount, loadFactor, allocator, false, 0);
+    }
+
+    public OffHeapIndex(
+            final long numberOfRecords,
+            final int segmentCount,
+            final float loadFactor,
+            final NativeAllocator allocator,
+            final boolean useMemoryPool,
+            final int fixedKeySize) {
+        if (useMemoryPool && fixedKeySize < 1) {
+            throw new IllegalArgumentException("useMemoryPool requires fixedKeySize >= 1, was " + fixedKeySize);
+        }
         final int count = Math.max(2, roundUpPowerOfTwo(segmentCount));
         this.allocator = allocator;
-        this.segments = new IndexSegment[count];
+        this.segments = new AbstractIndexSegment[count];
         this.segmentShift = 64 - Integer.numberOfTrailingZeros(count);
         this.segmentMask = count - 1;
         final int perSegment = perSegmentCapacity(numberOfRecords, count, loadFactor);
         for (int i = 0; i < count; i++) {
-            segments[i] = new IndexSegment(allocator, perSegment, loadFactor);
+            segments[i] = useMemoryPool
+                    ? new MemoryPoolIndexSegment(allocator, perSegment, loadFactor, fixedKeySize)
+                    : new ChainedIndexSegment(allocator, perSegment, loadFactor);
         }
     }
 
@@ -79,10 +106,49 @@ public final class OffHeapIndex implements AutoCloseable {
                 .replace(key, hash, expectedSequenceNumber, fileId, valueOffset, valueSize, newSequenceNumber);
     }
 
+    /**
+     * Allocation-free conditional overwrite whose key lives in a direct buffer region.
+     * Relocates a record only if the migrated version is still current. Returns true if
+     * replaced.
+     */
+    public boolean replace(
+            final DirectBuffer keyBuffer,
+            final int keyOffset,
+            final int keyLength,
+            final long expectedSequenceNumber,
+            final int fileId,
+            final int valueOffset,
+            final int valueSize,
+            final long newSequenceNumber) {
+        final long hash = Hashing64.hash(keyBuffer, keyOffset, keyLength);
+        return segmentFor(hash)
+                .replace(
+                        keyBuffer,
+                        keyOffset,
+                        keyLength,
+                        hash,
+                        expectedSequenceNumber,
+                        fileId,
+                        valueOffset,
+                        valueSize,
+                        newSequenceNumber);
+    }
+
     /** Fills {@code dst} with the location for {@code key}. Returns true if found. */
     public boolean get(final byte[] key, final RecordLocation dst) {
         final long hash = Hashing64.hash(key);
         return segmentFor(hash).get(key, hash, dst);
+    }
+
+    /**
+     * Allocation-free lookup whose key lives in a direct buffer region (fileId,
+     * valueOffset etc. filled into {@code dst}). Used by compaction to resolve a
+     * record without copying its key to the heap.
+     */
+    public boolean get(
+            final DirectBuffer keyBuffer, final int keyOffset, final int keyLength, final RecordLocation dst) {
+        final long hash = Hashing64.hash(keyBuffer, keyOffset, keyLength);
+        return segmentFor(hash).get(keyBuffer, keyOffset, keyLength, hash, dst);
     }
 
     public boolean containsKey(final byte[] key) {
@@ -97,7 +163,7 @@ public final class OffHeapIndex implements AutoCloseable {
 
     public long size() {
         long total = 0;
-        for (final IndexSegment segment : segments) {
+        for (final AbstractIndexSegment segment : segments) {
             total += segment.size();
         }
         return total;
@@ -109,12 +175,12 @@ public final class OffHeapIndex implements AutoCloseable {
 
     @Override
     public void close() {
-        for (final IndexSegment segment : segments) {
+        for (final AbstractIndexSegment segment : segments) {
             segment.close();
         }
     }
 
-    private IndexSegment segmentFor(final long hash) {
+    private AbstractIndexSegment segmentFor(final long hash) {
         return segments[(int) ((hash >>> segmentShift) & segmentMask)];
     }
 
@@ -124,7 +190,7 @@ public final class OffHeapIndex implements AutoCloseable {
 
     private static int perSegmentCapacity(final long numberOfRecords, final int segmentCount, final float loadFactor) {
         final long target = (long) Math.ceil(numberOfRecords / (double) segmentCount / loadFactor);
-        final long bounded = Math.min(Math.max(target, MIN_SEGMENT_CAPACITY), IndexSegment.MAX_TABLE_SIZE);
+        final long bounded = Math.min(Math.max(target, MIN_SEGMENT_CAPACITY), AbstractIndexSegment.MAX_TABLE_SIZE);
         return roundUpPowerOfTwo((int) bounded);
     }
 

@@ -65,4 +65,20 @@ final class Mem {
         }
         return true;
     }
+
+    /** Compares {@code length} bytes of two off-heap regions. Reads in 8-byte chunks with a byte-wise tail. */
+    static boolean regionEquals(final long addrA, final long addrB, final int length) {
+        int i = 0;
+        for (; i + 8 <= length; i += 8) {
+            if (UnsafeApi.getLong(addrA + i) != UnsafeApi.getLong(addrB + i)) {
+                return false;
+            }
+        }
+        for (; i < length; i++) {
+            if (UnsafeApi.getByte(addrA + i) != UnsafeApi.getByte(addrB + i)) {
+                return false;
+            }
+        }
+        return true;
+    }
 }
