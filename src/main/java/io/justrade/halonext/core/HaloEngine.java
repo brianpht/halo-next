@@ -333,6 +333,80 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         return index.get(key, location) && location.fileId() == fileId && location.sequenceNumber() == sequenceNumber;
     }
 
+    /**
+     * Streams a change delta to {@code consumer}: the latest surviving value of every
+     * key whose live version has a sequence number greater than or equal to
+     * {@code fromSequence}, followed by a delete for every key removed (and not
+     * re-added) at or after {@code fromSequence}. Applying the delta to a replica that
+     * was consistent as of {@code fromSequence} converges it to this engine's current
+     * state. This is a cold-path operation: compaction is paused for its duration so
+     * files are not retired under the cursor, but writers are not blocked.
+     *
+     * <p>Returns the engine head sequence (the latest assigned sequence number) at the
+     * start of the call; pass {@code head + 1} to the next call to resume. Call with
+     * {@code fromSequence <= 1} for a full state transfer.
+     *
+     * @param fromSequence the lowest source sequence number to include.
+     * @param consumer receives put and delete events.
+     * @return the engine head sequence at the start of the replay.
+     */
+    public long replayFrom(final long fromSequence, final ChangeConsumer consumer) throws IOException {
+        final long head;
+        writeLock.lock();
+        try {
+            ensureOpen();
+            head = nextSequenceNumber - 1;
+        } finally {
+            writeLock.unlock();
+        }
+
+        pauseCompaction();
+        try {
+            final RecordLocation location = new RecordLocation();
+            for (final int fileId : snapshotFileIds()) {
+                final DataFile file = dataFileForRead(fileId);
+                if (file == null) {
+                    continue;
+                }
+                final DataFile.RecordIterator it = file.iterator();
+                while (it.next()) {
+                    final long sequenceNumber = it.sequenceNumber();
+                    if (sequenceNumber < fromSequence) {
+                        continue;
+                    }
+                    final byte[] key = new byte[it.keySize()];
+                    it.copyKey(key);
+                    if (index.get(key, location)
+                            && location.fileId() == fileId
+                            && location.sequenceNumber() == sequenceNumber) {
+                        final byte[] value = new byte[it.valueSize()];
+                        it.copyValue(value);
+                        consumer.onPut(key, value, sequenceNumber);
+                    }
+                }
+            }
+            for (final int tombstoneFileId : directory.listTombstoneFileIds()) {
+                try (TombstoneFile tombstoneFile = TombstoneFile.openForRead(directory.path(), tombstoneFileId)) {
+                    final TombstoneFile.TombstoneFileIterator it = tombstoneFile.iterator();
+                    while (it.next()) {
+                        final long sequenceNumber = it.sequenceNumber();
+                        if (sequenceNumber < fromSequence) {
+                            continue;
+                        }
+                        final byte[] key = new byte[it.keySize()];
+                        it.copyKey(key);
+                        if (!index.get(key, location)) {
+                            consumer.onDelete(key, sequenceNumber);
+                        }
+                    }
+                }
+            }
+            return head;
+        } finally {
+            resumeCompaction();
+        }
+    }
+
     /** Ids of all currently readable data files, for iteration. */
     public int[] snapshotFileIds() {
         final DataFile[] files = readFiles;

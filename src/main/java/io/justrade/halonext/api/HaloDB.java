@@ -6,6 +6,7 @@
 package io.justrade.halonext.api;
 
 import io.justrade.halonext.config.HaloDBOptions;
+import io.justrade.halonext.core.ChangeConsumer;
 import io.justrade.halonext.core.FileDescriptorConsumer;
 import io.justrade.halonext.core.HaloEngine;
 import java.io.File;
@@ -100,6 +101,21 @@ public final class HaloDB implements AutoCloseable {
      * Visits each data file's catalog descriptor (file id, total bytes, stale bytes)
      * with current live values. Useful for inspecting compaction pressure per file.
      */
+    /**
+     * Streams a change delta (puts and deletes with source sequence at or after
+     * {@code fromSequence}) to {@code consumer} for replication, incremental backup,
+     * or change-data-capture. Returns the engine head sequence at the start of the
+     * call; pass {@code head + 1} to resume. Use {@code fromSequence <= 1} for a full
+     * transfer.
+     */
+    public long replayFrom(final long fromSequence, final ChangeConsumer consumer) throws HaloDBException {
+        try {
+            return engine.replayFrom(fromSequence, consumer);
+        } catch (final IOException ex) {
+            throw new HaloDBException(ex);
+        }
+    }
+
     public void forEachFileDescriptor(final FileDescriptorConsumer visitor) {
         engine.forEachFileDescriptor(visitor);
     }
