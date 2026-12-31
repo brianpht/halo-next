@@ -6,6 +6,7 @@
 package io.justrade.halonext.api;
 
 import io.justrade.halonext.config.HaloDBOptions;
+import io.justrade.halonext.core.FileDescriptorConsumer;
 import io.justrade.halonext.core.HaloEngine;
 import java.io.File;
 import java.io.IOException;
@@ -93,6 +94,14 @@ public final class HaloDB implements AutoCloseable {
 
     public void resetStats() {
         engine.resetStats();
+    }
+
+    /**
+     * Visits each data file's catalog descriptor (file id, total bytes, stale bytes)
+     * with current live values. Useful for inspecting compaction pressure per file.
+     */
+    public void forEachFileDescriptor(final FileDescriptorConsumer visitor) {
+        engine.forEachFileDescriptor(visitor);
     }
 
     public void pauseCompaction() {

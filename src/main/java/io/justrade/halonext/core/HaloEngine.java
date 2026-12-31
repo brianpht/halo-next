@@ -66,6 +66,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private final HaloDBOptions options;
     private final OffHeapIndex index;
     private final HaloMarkFile markFile;
+    private final Catalog catalog;
 
     private final ReentrantLock writeLock = new ReentrantLock();
     private final Object fileMutex = new Object();
@@ -119,11 +120,13 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
             final DbDirectory directory,
             final HaloDBOptions options,
             final OffHeapIndex index,
-            final HaloMarkFile markFile) {
+            final HaloMarkFile markFile,
+            final Catalog catalog) {
         this.directory = directory;
         this.options = options;
         this.index = index;
         this.markFile = markFile;
+        this.catalog = catalog;
     }
 
     public static HaloEngine open(final Path path, final HaloDBOptions options) throws IOException {
@@ -131,14 +134,17 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         final HaloMarkFile markFile = options.isMarkFileEnabled()
                 ? new HaloMarkFile(path, options.getMarkFileTimeoutMs(), SystemEpochClock.INSTANCE)
                 : null;
+        Catalog catalog = null;
         try {
+            catalog = Catalog.open(directory.path(), options.getCatalogSyncLevel());
             final OffHeapIndex index = new OffHeapIndex(options.getNumberOfRecords());
-            final HaloEngine engine = new HaloEngine(directory, options, index, markFile);
+            final HaloEngine engine = new HaloEngine(directory, options, index, markFile, catalog);
             engine.recover();
             engine.startHeartbeat();
             engine.startCompaction();
             return engine;
         } catch (final IOException | RuntimeException | Error e) {
+            CloseHelper.quietClose(catalog);
             CloseHelper.quietClose(markFile);
             throw e;
         }
@@ -301,6 +307,26 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         }
     }
 
+    /**
+     * Visits the per-data-file descriptors from the catalog with current live values:
+     * each file's total bytes and stale bytes. Stale bytes reflect the current in-memory
+     * accounting and open files report their live size. Cold path; do not call on the hot
+     * path.
+     */
+    public void forEachFileDescriptor(final FileDescriptorConsumer visitor) {
+        writeLock.lock();
+        try {
+            final DataFile[] files = readFiles;
+            catalog.forEach((fileId, totalBytes, staleBytes) -> {
+                final DataFile file = fileId < files.length ? files[fileId] : null;
+                final long total = file != null ? file.writeOffset() : totalBytes;
+                visitor.accept(fileId, total, staleBytesPerFile.get(fileId));
+            });
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
     /** Returns true if the index still maps {@code key} to exactly this file and version. */
     public boolean isLiveVersion(final byte[] key, final int fileId, final long sequenceNumber) {
         final RecordLocation location = new RecordLocation();
@@ -387,6 +413,12 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 return;
             }
             closed = true;
+            try {
+                snapshotCatalogLocked();
+                catalog.flush();
+            } catch (final IOException ignored) {
+                // Catalog is non-authoritative (rebuilt from replay on open); never block close on it.
+            }
             CloseHelper.quietClose(currentIndexFile);
             CloseHelper.quietClose(compactionIndexFile);
             CloseHelper.quietClose(currentTombstoneFile);
@@ -399,6 +431,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
             if (options.isCleanUpInMemoryIndexOnClose()) {
                 index.close();
             }
+            CloseHelper.quietClose(catalog);
             CloseHelper.quietClose(markFile);
         } finally {
             writeLock.unlock();
@@ -557,6 +590,24 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
 
         openNewWriteFile();
         MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
+        rebuildCatalog();
+    }
+
+    /** Rewrites the catalog to match the recovered truth, so a stale or corrupt catalog is reconciled. */
+    private void rebuildCatalog() throws IOException {
+        catalog.clear();
+        snapshotCatalogLocked();
+        catalog.flush();
+    }
+
+    /** Writes a current descriptor for every open data file into the catalog (no fsync). */
+    private void snapshotCatalogLocked() throws IOException {
+        final DataFile[] files = readFiles;
+        for (int id = 0; id < files.length; id++) {
+            if (files[id] != null) {
+                catalog.upsert(id, files[id].writeOffset(), staleBytesPerFile.get(id));
+            }
+        }
     }
 
     private void startHeartbeat() {
@@ -608,6 +659,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         source.close();
         Files.deleteIfExists(directory.path().resolve(FileNames.dataFile(fileId)));
         Files.deleteIfExists(directory.path().resolve(FileNames.indexFile(fileId)));
+        catalog.remove(fileId);
         writeLock.lock();
         try {
             final int removed = staleBytesPerFile.remove(fileId);
@@ -633,17 +685,26 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 options.isSyncWrite(),
                 options.getCatalogSyncLevel());
         registerReadFile(fileId, currentWriteFile);
+        catalog.upsert(fileId, 0, 0);
     }
 
     private void rollWriteFile() throws IOException {
         currentWriteFile.flush();
         currentIndexFile.close();
+        catalog.upsert(
+                currentWriteFile.fileId(),
+                currentWriteFile.writeOffset(),
+                staleBytesPerFile.get(currentWriteFile.fileId()));
         openNewWriteFile();
     }
 
     private void rollCompactionFile() throws IOException {
         if (compactionIndexFile != null) {
             compactionIndexFile.close();
+            catalog.upsert(
+                    compactionWriteFile.fileId(),
+                    compactionWriteFile.writeOffset(),
+                    staleBytesPerFile.get(compactionWriteFile.fileId()));
         }
         final int fileId = allocateFileId();
         compactionWriteFile = DataFile.create(
@@ -660,6 +721,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 options.isSyncWrite(),
                 options.getCatalogSyncLevel());
         registerReadFile(fileId, compactionWriteFile);
+        catalog.upsert(fileId, 0, 0);
     }
 
     private void rollTombstoneFile() throws IOException {
