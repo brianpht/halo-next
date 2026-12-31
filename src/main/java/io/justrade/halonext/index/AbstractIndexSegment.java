@@ -7,6 +7,7 @@ package io.justrade.halonext.index;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import org.agrona.DirectBuffer;
 
 /**
  * One off-heap hash-table segment with chained buckets and a per-segment spin
@@ -18,8 +19,13 @@ import java.lang.invoke.VarHandle;
  * <pre>
  *   next(0,8) hash(8,8) keyLen(16,1) meta(17,20) key(37,keyLen)
  * </pre>
+ *
+ * <p>This base owns the bucket table, chaining, locking, and all lookup / mutation
+ * logic. Where each entry's backing memory comes from is delegated to a subclass:
+ * {@link ChainedIndexSegment} mallocs a right-sized block per entry, while
+ * {@link MemoryPoolIndexSegment} carves fixed-size slots out of preallocated chunks.
  */
-final class IndexSegment {
+abstract class AbstractIndexSegment {
 
     static final int ENTRY_NEXT = 0;
     static final int ENTRY_HASH = 8;
@@ -37,7 +43,7 @@ final class IndexSegment {
 
     static {
         try {
-            LOCK = MethodHandles.lookup().findVarHandle(IndexSegment.class, "lock", int.class);
+            LOCK = MethodHandles.lookup().findVarHandle(AbstractIndexSegment.class, "lock", int.class);
         } catch (final ReflectiveOperationException ex) {
             throw new ExceptionInInitializerError(ex);
         }
@@ -54,7 +60,7 @@ final class IndexSegment {
     private int threshold;
     private int size;
 
-    IndexSegment(final NativeAllocator allocator, final int initialCapacity, final float loadFactor) {
+    AbstractIndexSegment(final NativeAllocator allocator, final int initialCapacity, final float loadFactor) {
         this.allocator = allocator;
         this.loadFactor = loadFactor;
         this.tableSize = initialCapacity;
@@ -62,7 +68,29 @@ final class IndexSegment {
         this.threshold = (int) (initialCapacity * loadFactor);
     }
 
-    boolean get(final byte[] key, final long hash, final RecordLocation dst) {
+    /** Allocates backing memory for one entry with room for {@code ENTRY_KEY + keyLength} bytes. */
+    abstract long allocateEntry(int keyLength);
+
+    /** Releases an entry previously returned by {@link #allocateEntry(int)}. */
+    abstract void freeEntry(long address, int keyLength);
+
+    /**
+     * Reclaims every entry's backing memory in bulk, called under the lock on
+     * {@link #close()}. The default frees each entry individually; a pool subclass
+     * overrides it to drop whole chunks.
+     */
+    void releaseAllEntries() {
+        for (int b = 0; b < tableSize; b++) {
+            long cur = Mem.getLong(tableAddr + (long) b * BUCKET_BYTES);
+            while (cur != 0) {
+                final long next = Mem.getLong(cur + ENTRY_NEXT);
+                freeEntry(cur, keyLen(cur));
+                cur = next;
+            }
+        }
+    }
+
+    final boolean get(final byte[] key, final long hash, final RecordLocation dst) {
         acquire();
         try {
             for (long cur = firstOf(hash); cur != 0; cur = Mem.getLong(cur + ENTRY_NEXT)) {
@@ -77,7 +105,7 @@ final class IndexSegment {
         }
     }
 
-    boolean containsKey(final byte[] key, final long hash) {
+    final boolean containsKey(final byte[] key, final long hash) {
         acquire();
         try {
             for (long cur = firstOf(hash); cur != 0; cur = Mem.getLong(cur + ENTRY_NEXT)) {
@@ -91,8 +119,33 @@ final class IndexSegment {
         }
     }
 
+    /**
+     * Allocation-free lookup whose key lives in a direct buffer region (used by the
+     * compaction path, which has the record bytes off-heap already).
+     */
+    final boolean get(
+            final DirectBuffer keyBuffer,
+            final int keyOffset,
+            final int keyLength,
+            final long hash,
+            final RecordLocation dst) {
+        final long srcKeyAddr = keyBuffer.addressOffset() + keyOffset;
+        acquire();
+        try {
+            for (long cur = firstOf(hash); cur != 0; cur = Mem.getLong(cur + ENTRY_NEXT)) {
+                if (matches(cur, srcKeyAddr, keyLength)) {
+                    dst.readFrom(cur + ENTRY_META);
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            release();
+        }
+    }
+
     /** Inserts or overwrites. Returns true when a new key was added. */
-    boolean put(
+    final boolean put(
             final byte[] key,
             final long hash,
             final int fileId,
@@ -115,7 +168,7 @@ final class IndexSegment {
                 rehash();
                 bucket = bucketAddr(hash);
             }
-            final long entry = allocator.allocate(ENTRY_KEY + key.length);
+            final long entry = allocateEntry(key.length);
             Mem.putLong(entry + ENTRY_NEXT, Mem.getLong(bucket));
             Mem.putLong(entry + ENTRY_HASH, hash);
             Mem.putByte(entry + ENTRY_KEY_LEN, (byte) key.length);
@@ -130,7 +183,7 @@ final class IndexSegment {
     }
 
     /** Overwrites only if the current entry's sequence number equals {@code expectedSequenceNumber}. */
-    boolean replace(
+    final boolean replace(
             final byte[] key,
             final long hash,
             final long expectedSequenceNumber,
@@ -155,7 +208,39 @@ final class IndexSegment {
         }
     }
 
-    boolean remove(final byte[] key, final long hash) {
+    /**
+     * Allocation-free conditional overwrite whose key lives in a direct buffer region.
+     * Used by compaction to relocate a record only if its version is still current.
+     */
+    final boolean replace(
+            final DirectBuffer keyBuffer,
+            final int keyOffset,
+            final int keyLength,
+            final long hash,
+            final long expectedSequenceNumber,
+            final int fileId,
+            final int valueOffset,
+            final int valueSize,
+            final long newSequenceNumber) {
+        final long srcKeyAddr = keyBuffer.addressOffset() + keyOffset;
+        acquire();
+        try {
+            for (long cur = firstOf(hash); cur != 0; cur = Mem.getLong(cur + ENTRY_NEXT)) {
+                if (matches(cur, srcKeyAddr, keyLength)) {
+                    if (RecordLocation.sequenceNumber(cur + ENTRY_META) == expectedSequenceNumber) {
+                        RecordLocation.write(cur + ENTRY_META, fileId, valueOffset, valueSize, newSequenceNumber);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+            return false;
+        } finally {
+            release();
+        }
+    }
+
+    final boolean remove(final byte[] key, final long hash) {
         acquire();
         try {
             final long bucket = bucketAddr(hash);
@@ -169,7 +254,7 @@ final class IndexSegment {
                     } else {
                         Mem.putLong(prev + ENTRY_NEXT, next);
                     }
-                    allocator.free(cur, ENTRY_KEY + keyLen(cur));
+                    freeEntry(cur, keyLen(cur));
                     size--;
                     return true;
                 }
@@ -182,7 +267,7 @@ final class IndexSegment {
         }
     }
 
-    int size() {
+    final int size() {
         return size;
     }
 
@@ -190,7 +275,7 @@ final class IndexSegment {
      * Visits every live entry under the segment lock. Copies each key into a shared
      * scratch array, so the entry data is valid only for the duration of the callback.
      */
-    void forEach(final IndexEntryConsumer consumer) {
+    final void forEach(final IndexEntryConsumer consumer) {
         acquire();
         try {
             final byte[] scratchKey = new byte[MAX_KEY_LENGTH];
@@ -217,21 +302,15 @@ final class IndexSegment {
     }
 
     /** Frees every entry and empties the table, keeping the current table allocation. */
-    void clear() {
+    final void clear() {
         acquire();
         try {
             if (tableAddr == 0) {
                 return;
             }
+            releaseAllEntries();
             for (int b = 0; b < tableSize; b++) {
-                final long bucket = tableAddr + (long) b * BUCKET_BYTES;
-                long cur = Mem.getLong(bucket);
-                while (cur != 0) {
-                    final long next = Mem.getLong(cur + ENTRY_NEXT);
-                    allocator.free(cur, ENTRY_KEY + keyLen(cur));
-                    cur = next;
-                }
-                Mem.putLong(bucket, 0);
+                Mem.putLong(tableAddr + (long) b * BUCKET_BYTES, 0);
             }
             size = 0;
         } finally {
@@ -239,20 +318,13 @@ final class IndexSegment {
         }
     }
 
-    void close() {
+    final void close() {
         acquire();
         try {
             if (tableAddr == 0) {
                 return;
             }
-            for (int b = 0; b < tableSize; b++) {
-                long cur = Mem.getLong(tableAddr + (long) b * BUCKET_BYTES);
-                while (cur != 0) {
-                    final long next = Mem.getLong(cur + ENTRY_NEXT);
-                    allocator.free(cur, ENTRY_KEY + keyLen(cur));
-                    cur = next;
-                }
-            }
+            releaseAllEntries();
             allocator.free(tableAddr, (long) tableSize * BUCKET_BYTES);
             tableAddr = 0;
             tableSize = 0;
@@ -296,6 +368,10 @@ final class IndexSegment {
 
     private boolean matches(final long entry, final byte[] key) {
         return keyLen(entry) == key.length && Mem.keyEquals(key, key.length, entry + ENTRY_KEY);
+    }
+
+    private boolean matches(final long entry, final long srcKeyAddr, final int keyLength) {
+        return keyLen(entry) == keyLength && Mem.regionEquals(entry + ENTRY_KEY, srcKeyAddr, keyLength);
     }
 
     private static int keyLen(final long entry) {

@@ -73,8 +73,8 @@ public final class AccountState {
     /** Reconstructs an account state from its key and serialized value. */
     public static AccountState fromBytes(final String id, final byte[] value) {
         if (value == null || value.length != SERIALIZED_SIZE) {
-            throw new IllegalArgumentException("corrupt account value for " + id
-                    + ": expected " + SERIALIZED_SIZE + " bytes, got " + (value == null ? "null" : value.length));
+            throw new IllegalArgumentException("corrupt account value for " + id + ": expected " + SERIALIZED_SIZE
+                    + " bytes, got " + (value == null ? "null" : value.length));
         }
         final ByteBuffer buffer = ByteBuffer.wrap(value);
         final long balanceMinor = buffer.getLong();

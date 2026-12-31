@@ -27,7 +27,8 @@ Exceptions are reported as `io.justrade.halonext.api.HaloDBException`.
 Core knobs carry over: `maxFileSize`, `maxTombstoneFileSize`, `flushDataSizeBytes`,
 `syncWrite`, `numberOfRecords`, `compactionThresholdPerFile`, `compactionJobRate`,
 `cleanUpInMemoryIndexOnClose`. The fixed-slot memory pool (`useMemoryPool` /
-`fixedKeySize`) is not yet implemented (tracked as a follow-up).
+`fixedKeySize`) is supported for workloads with a uniform key length; see
+docs/decisions/0012-memory-pool-and-alloc-free-compaction.md.
 
 ## On-disk format
 

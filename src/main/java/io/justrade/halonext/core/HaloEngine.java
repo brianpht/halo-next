@@ -137,7 +137,8 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         Catalog catalog = null;
         try {
             catalog = Catalog.open(directory.path(), options.getCatalogSyncLevel());
-            final OffHeapIndex index = new OffHeapIndex(options.getNumberOfRecords());
+            final OffHeapIndex index = new OffHeapIndex(
+                    options.getNumberOfRecords(), options.isUseMemoryPool(), options.getFixedKeySize());
             final HaloEngine engine = new HaloEngine(directory, options, index, markFile, catalog);
             engine.recover();
             engine.startHeartbeat();
@@ -583,16 +584,14 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         final RecordLocation location = new RecordLocation();
         final DataFile.RecordIterator it = source.iterator();
         while (it.next()) {
+            final UnsafeBuffer buffer = it.buffer();
+            final int keyOffset = it.keyOffset();
             final int keySize = it.keySize();
-            final byte[] key = new byte[keySize];
-            it.copyKey(key);
             final long sequenceNumber = it.sequenceNumber();
-            if (index.get(key, location)
+            if (index.get(buffer, keyOffset, keySize, location)
                     && location.fileId() == fileId
                     && location.sequenceNumber() == sequenceNumber) {
-                final byte[] value = new byte[it.valueSize()];
-                it.copyValue(value);
-                migrateRecord(key, value, sequenceNumber);
+                migrateRecord(it, buffer, keyOffset, keySize, sequenceNumber);
             }
         }
         retireFile(fileId, source);
@@ -799,15 +798,30 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         AgentRunner.startOnThread(compactionRunner);
     }
 
-    private void migrateRecord(final byte[] key, final byte[] value, final long sequenceNumber) throws IOException {
-        final int recordLength = HEADER + key.length + value.length;
+    private void migrateRecord(
+            final DataFile.RecordIterator source,
+            final UnsafeBuffer buffer,
+            final int keyOffset,
+            final int keySize,
+            final long sequenceNumber)
+            throws IOException {
+        final int recordLength = source.recordLength();
         if (compactionWriteFile == null || !compactionWriteFile.hasCapacityFor(recordLength)) {
             rollCompactionFile();
         }
-        final int recordOffset = compactionWriteFile.appendRecord(key, value, sequenceNumber);
-        compactionIndexFile.write(key, recordLength, recordOffset, sequenceNumber);
-        final int valueOffset = recordOffset + HEADER + key.length;
-        index.replace(key, sequenceNumber, compactionWriteFile.fileId(), valueOffset, value.length, sequenceNumber);
+        final int recordOffset = compactionWriteFile.appendRawRecord(buffer, source.recordOffset(), recordLength);
+        compactionIndexFile.write(buffer, keyOffset, keySize, recordLength, recordOffset, sequenceNumber);
+        final int valueOffset = recordOffset + HEADER + keySize;
+        final int valueSize = recordLength - HEADER - keySize;
+        index.replace(
+                buffer,
+                keyOffset,
+                keySize,
+                sequenceNumber,
+                compactionWriteFile.fileId(),
+                valueOffset,
+                valueSize,
+                sequenceNumber);
     }
 
     private void retireFile(final int fileId, final DataFile source) throws IOException {

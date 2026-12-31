@@ -60,8 +60,8 @@ public final class LedgerExample {
                 .setNumberOfRecords(2L * accounts);
 
         System.out.println("== halo-next finance usecase: durable account ledger ==");
-        System.out.println("dir=" + dir + " accounts=" + accounts + " transfers=" + transfers
-                + " opening=" + AccountState.formatMinor(opening));
+        System.out.println("dir=" + dir + " accounts=" + accounts + " transfers=" + transfers + " opening="
+                + AccountState.formatMinor(opening));
 
         final long[] oracle = new long[accounts]; // balances in minor units.
         final Random rng = new Random(42);
@@ -73,8 +73,8 @@ public final class LedgerExample {
             ledger.openAccount(id(i), opening);
             oracle[i] = opening;
         }
-        System.out.println("[1] opened " + accounts + " accounts, total="
-                + AccountState.formatMinor(ledger.totalBalanceMinor()));
+        System.out.println(
+                "[1] opened " + accounts + " accounts, total=" + AccountState.formatMinor(ledger.totalBalanceMinor()));
         expect("opening total conserved", ledger.totalBalanceMinor() == expectedTotal);
 
         // ---- 2. random value-conserving transfers ------------------------
@@ -118,8 +118,7 @@ public final class LedgerExample {
             ledger.closeAccount(id(i));
             closed++;
         }
-        System.out.println("[3] drained and closed " + closed + " accounts, live="
-                + ledger.accountCount());
+        System.out.println("[3] drained and closed " + closed + " accounts, live=" + ledger.accountCount());
         expect("closed accounts are gone", ledger.getAccount(id(1)) == null);
         expect("total conserved after closes", ledger.totalBalanceMinor() == expectedTotal);
 
@@ -130,8 +129,7 @@ public final class LedgerExample {
             Thread.sleep(100);
             waited += 100;
         }
-        System.out.println("[4] compaction complete=" + ledger.isCompactionComplete()
-                + " (waited " + waited + "ms)");
+        System.out.println("[4] compaction complete=" + ledger.isCompactionComplete() + " (waited " + waited + "ms)");
         verifyBalances(ledger, oracle, "after compaction");
         expect("total conserved after compaction", ledger.totalBalanceMinor() == expectedTotal);
 
@@ -175,8 +173,8 @@ public final class LedgerExample {
             if (actual != oracle[i]) {
                 mismatches++;
                 if (mismatches <= 3) {
-                    System.out.println("  BALANCE MISMATCH[" + phase + "] " + id(i)
-                            + " expected=" + oracle[i] + " actual=" + actual);
+                    System.out.println("  BALANCE MISMATCH[" + phase + "] " + id(i) + " expected=" + oracle[i]
+                            + " actual=" + actual);
                 }
             }
         }

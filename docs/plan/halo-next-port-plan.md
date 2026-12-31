@@ -159,10 +159,11 @@ Goal: port the segmented off-heap hash table onto Agrona primitives.
 Deliverables: put/get/delete/replace concurrency tests; load / rehash tests;
 JMH lookup benchmark (budget < 200 ns hit).
 
-Note: the non-pool segment strategy is implemented. The fixed-slot memory-pool
-strategy (`useMemoryPool` + `fixedKeySize`) is deferred to a follow-up task
-tracked under M2 hardening; it is a predictable-memory optimization and not
-required for functional correctness.
+Note: the non-pool segment strategy is the default. The fixed-slot memory-pool
+strategy (`useMemoryPool` + `fixedKeySize`) is now also implemented
+(`MemoryPoolIndexSegment`); see docs/decisions/0012-memory-pool-and-alloc-free-compaction.md.
+It is a predictable-memory, zero-fragmentation optimization for uniform-key
+workloads and is opt-in.
 
 ### Sprint 3 - File and directory layer (M1)
 
@@ -208,10 +209,10 @@ Goal: reclaim stale space without hurting foreground latency.
 Deliverables: compaction correctness tests (no lost / resurrected keys); write-
 amplification assertion `~1/threshold`; soak test with allocation profiler.
 
-Note: the compaction path allocates a key/value array per migrated record. This
-is the rate-limited background path, not the foreground hot path. An allocation-
-free compaction (off-heap key lookup so migration copies buffer-to-buffer) is a
-documented follow-up tracked under M2 hardening.
+Note: compaction migrates records buffer-to-buffer. It resolves and relocates each
+record through direct-buffer-region index lookups and copies the record verbatim
+into the compaction file, so no per-record key/value array is allocated on the
+background path (see docs/decisions/0012-memory-pool-and-alloc-free-compaction.md).
 
 ### Sprint 6 - Public API, iterators, stats, snapshot (M3)
 
