@@ -110,15 +110,18 @@ class HaloEngineIT {
 
     @Test
     void dirtyShutdownIsDetectedAndRecovered(@TempDir final Path dir) throws Exception {
+        // Reopens the directory while the crashed engine is still live in-process, so disable
+        // the liveness mark file which would otherwise reject the second open.
+        final HaloDBOptions options = smallFiles().setMarkFileEnabled(false);
         final int n = 500;
-        final HaloEngine crashed = HaloEngine.open(dir, smallFiles());
+        final HaloEngine crashed = HaloEngine.open(dir, options);
         for (int i = 0; i < n; i++) {
             crashed.put(key(i), value(i));
         }
         // Simulate a crash: do not close; data is already in the page cache.
         assertTrue(MetaFile.read(dir.resolve("META")).open, "META should be marked open (dirty)");
 
-        try (HaloEngine engine = HaloEngine.open(dir, smallFiles())) {
+        try (HaloEngine engine = HaloEngine.open(dir, options)) {
             assertEquals(n, engine.size());
             for (int i = 0; i < n; i++) {
                 assertArrayEquals(value(i), engine.get(key(i)), "recovered key " + i);

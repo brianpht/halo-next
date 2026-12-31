@@ -41,7 +41,10 @@ class CrashRecoveryIT {
                 .setMaxTombstoneFileSize(512)
                 .setNumberOfRecords(4096)
                 .setCompactionThresholdPerFile(0.5)
-                .setCompactionEnabled(false);
+                .setCompactionEnabled(false)
+                // These tests simulate a crash by abandoning an engine in-process and reopening
+                // the same directory; the liveness mark file would reject that, so disable it.
+                .setMarkFileEnabled(false);
     }
 
     private static void assertMatches(final HaloEngine engine, final Map<String, String> oracle) throws Exception {
