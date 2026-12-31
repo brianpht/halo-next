@@ -35,9 +35,12 @@ import org.agrona.ErrorHandler;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Int2IntHashMap;
 import org.agrona.collections.IntHashSet;
+import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.MessageHandler;
+import org.agrona.concurrent.SleepingMillisIdleStrategy;
+import org.agrona.concurrent.SystemEpochClock;
 import org.agrona.concurrent.UnsafeBuffer;
 import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 import org.agrona.concurrent.ringbuffer.RingBufferDescriptor;
@@ -62,6 +65,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private final DbDirectory directory;
     private final HaloDBOptions options;
     private final OffHeapIndex index;
+    private final HaloMarkFile markFile;
 
     private final ReentrantLock writeLock = new ReentrantLock();
     private final Object fileMutex = new Object();
@@ -105,24 +109,39 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private IndexFile compactionIndexFile;
 
     private AgentRunner compactionRunner;
+    private AgentRunner heartbeatRunner;
 
     private long nextSequenceNumber;
     private int nextFileId;
     private boolean closed;
 
-    private HaloEngine(final DbDirectory directory, final HaloDBOptions options, final OffHeapIndex index) {
+    private HaloEngine(
+            final DbDirectory directory,
+            final HaloDBOptions options,
+            final OffHeapIndex index,
+            final HaloMarkFile markFile) {
         this.directory = directory;
         this.options = options;
         this.index = index;
+        this.markFile = markFile;
     }
 
     public static HaloEngine open(final Path path, final HaloDBOptions options) throws IOException {
         final DbDirectory directory = DbDirectory.open(path);
-        final OffHeapIndex index = new OffHeapIndex(options.getNumberOfRecords());
-        final HaloEngine engine = new HaloEngine(directory, options, index);
-        engine.recover();
-        engine.startCompaction();
-        return engine;
+        final HaloMarkFile markFile = options.isMarkFileEnabled()
+                ? new HaloMarkFile(path, options.getMarkFileTimeoutMs(), SystemEpochClock.INSTANCE)
+                : null;
+        try {
+            final OffHeapIndex index = new OffHeapIndex(options.getNumberOfRecords());
+            final HaloEngine engine = new HaloEngine(directory, options, index, markFile);
+            engine.recover();
+            engine.startHeartbeat();
+            engine.startCompaction();
+            return engine;
+        } catch (final IOException | RuntimeException | Error e) {
+            CloseHelper.quietClose(markFile);
+            throw e;
+        }
     }
 
     public boolean put(final byte[] key, final byte[] value) throws IOException {
@@ -361,6 +380,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     @Override
     public void close() throws IOException {
         CloseHelper.quietClose(compactionRunner);
+        CloseHelper.quietClose(heartbeatRunner);
         writeLock.lock();
         try {
             if (closed) {
@@ -379,6 +399,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
             if (options.isCleanUpInMemoryIndexOnClose()) {
                 index.close();
             }
+            CloseHelper.quietClose(markFile);
         } finally {
             writeLock.unlock();
         }
@@ -536,6 +557,28 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
 
         openNewWriteFile();
         MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
+    }
+
+    private void startHeartbeat() {
+        if (markFile == null) {
+            return;
+        }
+        final long intervalMs = Math.max(1, options.getMarkFileTimeoutMs() / 10);
+        final Agent agent = new Agent() {
+            @Override
+            public int doWork() {
+                markFile.updateHeartbeat();
+                return 0;
+            }
+
+            @Override
+            public String roleName() {
+                return "halo-heartbeat";
+            }
+        };
+        final ErrorHandler errorHandler = Throwable::printStackTrace;
+        heartbeatRunner = new AgentRunner(new SleepingMillisIdleStrategy(intervalMs), errorHandler, null, agent);
+        AgentRunner.startOnThread(heartbeatRunner);
     }
 
     private void startCompaction() {

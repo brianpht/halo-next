@@ -20,6 +20,8 @@ public final class HaloDBOptions {
     private long compactionJobRate = 1 << 30;
     private boolean compactionEnabled = true;
     private boolean cleanUpInMemoryIndexOnClose = true;
+    private boolean markFileEnabled = true;
+    private long markFileTimeoutMs = 10_000;
 
     public int getMaxFileSize() {
         return maxFileSize;
@@ -99,6 +101,34 @@ public final class HaloDBOptions {
 
     public HaloDBOptions setCleanUpInMemoryIndexOnClose(final boolean cleanUpInMemoryIndexOnClose) {
         this.cleanUpInMemoryIndexOnClose = cleanUpInMemoryIndexOnClose;
+        return this;
+    }
+
+    public boolean isMarkFileEnabled() {
+        return markFileEnabled;
+    }
+
+    /**
+     * Enables the liveness mark file that rejects a second engine opening the same
+     * directory while one is still live. Disable only for in-process crash-recovery
+     * simulations that intentionally abandon an engine and reopen the same directory.
+     */
+    public HaloDBOptions setMarkFileEnabled(final boolean markFileEnabled) {
+        this.markFileEnabled = markFileEnabled;
+        return this;
+    }
+
+    public long getMarkFileTimeoutMs() {
+        return markFileTimeoutMs;
+    }
+
+    /**
+     * Activity timeout for the mark file heartbeat. A mark file whose heartbeat is
+     * older than this is treated as stale (crashed or cleanly closed) and reclaimed
+     * on open.
+     */
+    public HaloDBOptions setMarkFileTimeoutMs(final long markFileTimeoutMs) {
+        this.markFileTimeoutMs = markFileTimeoutMs;
         return this;
     }
 }
