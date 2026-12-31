@@ -53,6 +53,16 @@ val benchmark: SourceSet by sourceSets.creating {
 configurations["benchmarkImplementation"].extendsFrom(configurations.implementation.get())
 configurations["benchmarkRuntimeOnly"].extendsFrom(configurations.runtimeOnly.get())
 
+// Dedicated source set for runnable usage examples (for example the finance
+// ledger). Cold-path demo code: excluded from the -Werror and checkstyle hot-path
+// gates, same treatment as the jmh and benchmark source sets.
+val examples: SourceSet by sourceSets.creating {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations["examplesImplementation"].extendsFrom(configurations.implementation.get())
+configurations["examplesRuntimeOnly"].extendsFrom(configurations.runtimeOnly.get())
+
 dependencies {
     api(libs.agrona)
     implementation(libs.hdrhistogram)
@@ -126,11 +136,14 @@ jmh {
     }
 }
 
-tasks.withType<JavaCompile>().matching { it.name.contains("Jmh") || it.name.contains("Benchmark") }.configureEach {
+tasks.withType<JavaCompile>().matching {
+    it.name.contains("Jmh") || it.name.contains("Benchmark") || it.name.contains("Examples")
+}.configureEach {
     options.compilerArgs.remove("-Werror")
 }
 tasks.withType<Checkstyle>().matching {
     it.name.contains("Jmh") || it.name.contains("jmh") || it.name.contains("Benchmark")
+        || it.name.contains("Examples")
 }.configureEach {
     enabled = false
 }
@@ -201,6 +214,22 @@ tasks.register<JavaExec>("benchmarkRun") {
     listOf("workload", "tier", "dir", "threads", "reads", "writeRate", "duration").forEach { p ->
         if (project.hasProperty(p)) {
             systemProperty("halo.bench.$p", project.property(p) as String)
+        }
+    }
+}
+
+// Runs the finance ledger example (durable account store) from the examples
+// source set. Example: ./gradlew ledgerExample -Paccounts=2000 -Ptransfers=20000
+tasks.register<JavaExec>("ledgerExample") {
+    description = "Runs the finance ledger usage example (-Pdir, -Paccounts, -Ptransfers)."
+    group = "application"
+    dependsOn("examplesClasses")
+    classpath = examples.runtimeClasspath
+    mainClass.set("io.justrade.halonext.examples.finance.LedgerExample")
+    jvmArgs(agronaJvmArgs)
+    listOf("dir", "accounts", "transfers").forEach { p ->
+        if (project.hasProperty(p)) {
+            systemProperty("halo.example.$p", project.property(p) as String)
         }
     }
 }
