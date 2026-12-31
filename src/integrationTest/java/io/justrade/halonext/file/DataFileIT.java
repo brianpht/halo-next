@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.justrade.halonext.buffer.RecordFlyweight;
+import io.justrade.halonext.config.SyncLevel;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -32,7 +33,7 @@ class DataFileIT {
         final int[] valueOffsets = new int[count];
         final int[] valueSizes = new int[count];
 
-        try (DataFile file = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false)) {
+        try (DataFile file = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false, SyncLevel.DATA)) {
             for (int i = 0; i < count; i++) {
                 final byte[] key = bytes("key-" + i);
                 final byte[] value = bytes("value-" + i + "-payload");
@@ -56,7 +57,7 @@ class DataFileIT {
         final byte[] value = bytes("0123456789");
         final int recordLength = RecordFlyweight.HEADER_LENGTH + key.length + value.length;
 
-        try (DataFile file = DataFile.create(dir, 0, recordLength * 2, -1, false)) {
+        try (DataFile file = DataFile.create(dir, 0, recordLength * 2, -1, false, SyncLevel.DATA)) {
             assertTrue(file.hasCapacityFor(recordLength));
             file.appendRecord(key, value, 1L);
             assertTrue(file.hasCapacityFor(recordLength));
@@ -70,7 +71,7 @@ class DataFileIT {
         final byte[] key = bytes("the-key");
         final byte[] value = bytes("the-value-payload");
         final int recordOffset;
-        try (DataFile file = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false)) {
+        try (DataFile file = DataFile.create(dir, 0, Integer.MAX_VALUE, -1, false, SyncLevel.DATA)) {
             recordOffset = file.appendRecord(key, value, 1L);
         }
 

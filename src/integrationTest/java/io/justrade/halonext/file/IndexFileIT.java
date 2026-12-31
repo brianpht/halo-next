@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.justrade.halonext.buffer.IndexEntryFlyweight;
+import io.justrade.halonext.config.SyncLevel;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ class IndexFileIT {
     @Test
     void writeAndReplayEntries(@TempDir final Path dir) throws Exception {
         final int count = 300;
-        try (IndexFile file = IndexFile.create(dir, 0, -1, false)) {
+        try (IndexFile file = IndexFile.create(dir, 0, -1, false, SyncLevel.METADATA)) {
             for (int i = 0; i < count; i++) {
                 file.write(key(i), 100 + i, i * 128, i + 1L);
             }
@@ -53,7 +54,7 @@ class IndexFileIT {
     @Test
     void tornTailStopsIteration(@TempDir final Path dir) throws Exception {
         final int count = 10;
-        try (IndexFile file = IndexFile.create(dir, 0, -1, false)) {
+        try (IndexFile file = IndexFile.create(dir, 0, -1, false, SyncLevel.METADATA)) {
             for (int i = 0; i < count; i++) {
                 file.write(key(i), 50, i, i + 1L);
             }
@@ -72,7 +73,7 @@ class IndexFileIT {
     void corruptionStopsIteration(@TempDir final Path dir) throws Exception {
         final int count = 6;
         final int entryLength = IndexEntryFlyweight.HEADER_LENGTH + key(0).length;
-        try (IndexFile file = IndexFile.create(dir, 0, -1, false)) {
+        try (IndexFile file = IndexFile.create(dir, 0, -1, false, SyncLevel.METADATA)) {
             for (int i = 0; i < count; i++) {
                 file.write(key(i), 50, i, i + 1L);
             }

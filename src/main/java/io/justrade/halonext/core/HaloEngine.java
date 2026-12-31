@@ -624,9 +624,14 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 fileId,
                 options.getMaxFileSize(),
                 options.getFlushDataSizeBytes(),
-                options.isSyncWrite());
-        currentIndexFile =
-                IndexFile.create(directory.path(), fileId, options.getFlushDataSizeBytes(), options.isSyncWrite());
+                options.isSyncWrite(),
+                options.getDataSyncLevel());
+        currentIndexFile = IndexFile.create(
+                directory.path(),
+                fileId,
+                options.getFlushDataSizeBytes(),
+                options.isSyncWrite(),
+                options.getCatalogSyncLevel());
         registerReadFile(fileId, currentWriteFile);
     }
 
@@ -646,9 +651,14 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 fileId,
                 options.getMaxFileSize(),
                 options.getFlushDataSizeBytes(),
-                options.isSyncWrite());
-        compactionIndexFile =
-                IndexFile.create(directory.path(), fileId, options.getFlushDataSizeBytes(), options.isSyncWrite());
+                options.isSyncWrite(),
+                options.getDataSyncLevel());
+        compactionIndexFile = IndexFile.create(
+                directory.path(),
+                fileId,
+                options.getFlushDataSizeBytes(),
+                options.isSyncWrite(),
+                options.getCatalogSyncLevel());
         registerReadFile(fileId, compactionWriteFile);
     }
 
@@ -661,7 +671,8 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 allocateFileId(),
                 options.getMaxTombstoneFileSize(),
                 options.getFlushDataSizeBytes(),
-                options.isSyncWrite());
+                options.isSyncWrite(),
+                options.getCatalogSyncLevel());
     }
 
     private int allocateFileId() {

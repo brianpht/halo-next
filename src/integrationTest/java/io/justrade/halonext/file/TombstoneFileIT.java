@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.justrade.halonext.config.SyncLevel;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -27,7 +28,7 @@ class TombstoneFileIT {
     @Test
     void writeAndReplay(@TempDir final Path dir) throws Exception {
         final int count = 200;
-        try (TombstoneFile file = TombstoneFile.create(dir, 0, Integer.MAX_VALUE, -1, false)) {
+        try (TombstoneFile file = TombstoneFile.create(dir, 0, Integer.MAX_VALUE, -1, false, SyncLevel.METADATA)) {
             for (int i = 0; i < count; i++) {
                 file.write(key(i), i + 1L);
             }
@@ -51,7 +52,7 @@ class TombstoneFileIT {
     void rolloverHonoursMaxFileSize(@TempDir final Path dir) throws Exception {
         final byte[] key = key(0);
         final int entryLength = 14 + key.length;
-        try (TombstoneFile file = TombstoneFile.create(dir, 0, entryLength * 2, -1, false)) {
+        try (TombstoneFile file = TombstoneFile.create(dir, 0, entryLength * 2, -1, false, SyncLevel.METADATA)) {
             assertTrue(file.hasCapacityFor(entryLength));
             file.write(key, 1L);
             file.write(key, 2L);
@@ -63,7 +64,7 @@ class TombstoneFileIT {
     void corruptionStopsIteration(@TempDir final Path dir) throws Exception {
         final int count = 5;
         final int entryLength = 14 + key(0).length;
-        try (TombstoneFile file = TombstoneFile.create(dir, 0, Integer.MAX_VALUE, -1, false)) {
+        try (TombstoneFile file = TombstoneFile.create(dir, 0, Integer.MAX_VALUE, -1, false, SyncLevel.METADATA)) {
             for (int i = 0; i < count; i++) {
                 file.write(key(i), i + 1L);
             }
