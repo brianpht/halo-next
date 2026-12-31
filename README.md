@@ -36,6 +36,18 @@ try (HaloDB db = HaloDB.open("/path/to/db", options)) {
 Keys are 1 to 255 bytes. Run on JDK 21 with the Agrona / CRC32C module opens (see
 the build JVM arguments).
 
+## Examples
+
+Runnable usage examples live in `src/examples`. The finance ledger
+([docs/examples.md](docs/examples.md)) models a durable, double-entry account
+store and proves the guarantees that matter for money - value-conserving
+transfers and balances that survive a restart:
+
+```
+./gradlew ledgerExample                               # defaults: 2000 accounts, 20000 transfers
+./gradlew ledgerExample -Paccounts=5000 -Ptransfers=50000
+```
+
 ## Build
 
 ```
@@ -43,6 +55,7 @@ the build JVM arguments).
 ./gradlew test integrationTest       # unit + integration tests
 ./gradlew jmh                        # JMH benchmarks
 ./gradlew jmhBudgetCheck -PquickBench  # hot-path latency gate
+./gradlew ledgerExample              # run the finance ledger example
 ./gradlew spotlessApply              # auto-format
 ```
 
