@@ -34,5 +34,8 @@ public final class Format {
     /** Format version written into the DB metadata (META) block. */
     public static final int META_VERSION = 1;
 
+    /** Format version written into the catalog header and file descriptors. */
+    public static final int CATALOG_VERSION = 1;
+
     private Format() {}
 }
