@@ -500,6 +500,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
             for (final DataFile file : files) {
                 CloseHelper.quietClose(file);
             }
+            writeIndexCheckpoint();
             MetaFile.write(directory.metaFile(), false, false, nextSequenceNumber, options.getMaxFileSize());
             directory.sync();
             if (options.isCleanUpInMemoryIndexOnClose()) {
@@ -600,6 +601,75 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     // --- recovery and file management ---
 
     private void recover() throws IOException {
+        final MetaFile.Meta meta = MetaFile.read(directory.metaFile());
+        boolean recovered = false;
+        if (meta.valid && !meta.open && options.isIndexCheckpointEnabled()) {
+            recovered = tryFastRecover(meta);
+        }
+        if (!recovered) {
+            fullReplay();
+        }
+
+        openNewWriteFile();
+        MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
+        rebuildCatalog();
+        // The checkpoint describes the just-recovered clean state; once the engine is
+        // open and mutable it no longer matches, so consume it. A fresh one is written on
+        // the next clean close.
+        Files.deleteIfExists(IndexCheckpoint.path(directory.path()));
+    }
+
+    /**
+     * Rebuilds the index from the index checkpoint written on the last clean close,
+     * skipping index and tombstone replay. Returns false (restoring an empty index and
+     * closing any files it opened) on any absence, truncation, corruption, or reference
+     * to a missing file, so the caller falls back to the authoritative {@link #fullReplay()}.
+     */
+    private boolean tryFastRecover(final MetaFile.Meta meta) throws IOException {
+        final int[] dataFileIds = directory.listDataFileIds();
+        int maxId = -1;
+        for (final int id : dataFileIds) {
+            maxId = Math.max(maxId, id);
+        }
+        final DataFile[] files = new DataFile[maxId + 2];
+        for (final int id : dataFileIds) {
+            files[id] = DataFile.openForRead(directory.path(), id);
+        }
+
+        IndexCheckpoint.Result result = null;
+        try {
+            result = IndexCheckpoint.load(
+                    directory.path(), index, fileId -> fileId >= 0 && fileId < files.length && files[fileId] != null);
+        } catch (final IOException ignored) {
+            // Treated as a failed checkpoint: fall back to full replay below.
+        }
+        if (result == null) {
+            index.clear();
+            for (final DataFile file : files) {
+                CloseHelper.quietClose(file);
+            }
+            return false;
+        }
+
+        readFiles = files;
+        nextFileId = maxId + 1;
+        nextSequenceNumber = Math.max(meta.sequenceNumber, result.maxSequenceNumber + 1);
+        loadStaleAccountingFromCatalog();
+        return true;
+    }
+
+    /** Restores per-file stale accounting from the catalog, which is authoritative after a clean close. */
+    private void loadStaleAccountingFromCatalog() {
+        catalog.forEach((fileId, totalBytes, staleBytes) -> {
+            if (staleBytes > 0) {
+                staleBytesPerFile.put(fileId, (int) staleBytes);
+                totalStaleBytes += staleBytes;
+            }
+        });
+    }
+
+    /** Authoritative recovery: replays every index and tombstone file to rebuild the index. */
+    private void fullReplay() throws IOException {
         final RecordLocation scratch = new RecordLocation();
         long maxSequenceNumber = 0;
         int maxDataFileId = -1;
@@ -661,10 +731,6 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         for (final int id : dataFileIds) {
             readFiles[id] = DataFile.openForRead(directory.path(), id);
         }
-
-        openNewWriteFile();
-        MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
-        rebuildCatalog();
     }
 
     /** Rewrites the catalog to match the recovered truth, so a stale or corrupt catalog is reconciled. */
@@ -672,6 +738,22 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         catalog.clear();
         snapshotCatalogLocked();
         catalog.flush();
+    }
+
+    /**
+     * Serializes the live index to a checkpoint for fast recovery on the next clean open.
+     * Best-effort: a failure leaves no checkpoint, so the next open simply falls back to a
+     * full replay. Never block close on it.
+     */
+    private void writeIndexCheckpoint() {
+        if (!options.isIndexCheckpointEnabled()) {
+            return;
+        }
+        try {
+            IndexCheckpoint.write(directory.path(), index, nextSequenceNumber);
+        } catch (final IOException ignored) {
+            // Non-fatal: a missing checkpoint just forces full replay on the next open.
+        }
     }
 
     /** Writes a current descriptor for every open data file into the catalog (no fsync). */
@@ -896,7 +978,8 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         return name.endsWith(FileNames.DATA_EXTENSION)
                 || name.endsWith(FileNames.INDEX_EXTENSION)
                 || name.endsWith(FileNames.TOMBSTONE_EXTENSION)
-                || name.equals(FileNames.META_FILE);
+                || name.equals(FileNames.META_FILE)
+                || name.equals(FileNames.CATALOG_FILE);
     }
 
     private static void linkOrCopy(final Path source, final Path target) throws IOException {

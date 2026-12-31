@@ -103,6 +103,20 @@ public final class OffHeapIndex implements AutoCloseable {
         return total;
     }
 
+    /** Visits every live entry across all segments. Allocation-free per entry. */
+    public void forEach(final IndexEntryConsumer consumer) {
+        for (final IndexSegment segment : segments) {
+            segment.forEach(consumer);
+        }
+    }
+
+    /** Frees every entry in every segment, leaving an empty index ready for reuse. */
+    public void clear() {
+        for (final IndexSegment segment : segments) {
+            segment.clear();
+        }
+    }
+
     public long allocatedBytes() {
         return allocator.allocatedBytes();
     }

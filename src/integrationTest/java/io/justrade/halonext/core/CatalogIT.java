@@ -97,6 +97,7 @@ class CatalogIT {
 
     @Test
     void retiredFilesAreRemovedFromCatalog(@TempDir final Path dir) throws Exception {
+
         try (HaloEngine engine = HaloEngine.open(dir, options())) {
             for (int i = 0; i < 60; i++) {
                 engine.put(key(i), value(i, 0));
@@ -116,6 +117,27 @@ class CatalogIT {
             // The catalog still mirrors exactly the set of open data files after retirement.
             assertEquals(engine.numberOfDataFiles(), descriptors(engine).size());
             assertEquals(60, engine.size());
+        }
+    }
+
+    @Test
+    void snapshotIncludesCatalogAndOpensConsistently(@TempDir final Path dir) throws Exception {
+        final Path snapshotDir;
+        try (HaloEngine engine = HaloEngine.open(dir, options())) {
+            for (int i = 0; i < 80; i++) {
+                engine.put(key(i), value(i, 0));
+            }
+            assertTrue(engine.snapshot());
+            snapshotDir = engine.getSnapshotDirectory();
+            assertTrue(Files.exists(snapshotDir.resolve("CATALOG")), "snapshot carries the catalog file");
+        }
+
+        try (HaloEngine fromSnapshot = HaloEngine.open(snapshotDir, options())) {
+            assertEquals(80, fromSnapshot.size(), "snapshot opens as a consistent engine");
+            assertEquals(
+                    fromSnapshot.numberOfDataFiles(),
+                    descriptors(fromSnapshot).size(),
+                    "catalog descriptors reconciled to the data files");
         }
     }
 }

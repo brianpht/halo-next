@@ -24,6 +24,7 @@ public final class HaloDBOptions {
     private long markFileTimeoutMs = 10_000;
     private SyncLevel dataSyncLevel = SyncLevel.DATA;
     private SyncLevel catalogSyncLevel = SyncLevel.METADATA;
+    private boolean indexCheckpointEnabled = true;
 
     public int getMaxFileSize() {
         return maxFileSize;
@@ -159,6 +160,23 @@ public final class HaloDBOptions {
      */
     public HaloDBOptions setCatalogSyncLevel(final SyncLevel catalogSyncLevel) {
         this.catalogSyncLevel = catalogSyncLevel;
+        return this;
+    }
+
+    public boolean isIndexCheckpointEnabled() {
+        return indexCheckpointEnabled;
+    }
+
+    /**
+     * Writes an off-heap index checkpoint on clean close so the next open can rebuild
+     * the index from one sequential read instead of replaying every index and
+     * tombstone file (fast recovery). Enabled by default. A dirty shutdown or any
+     * checkpoint mismatch always falls back to the authoritative full replay, so this
+     * never affects correctness; disable it only to avoid the small close-time cost of
+     * serializing the index. See docs/decisions/0011-fast-recovery.md.
+     */
+    public HaloDBOptions setIndexCheckpointEnabled(final boolean indexCheckpointEnabled) {
+        this.indexCheckpointEnabled = indexCheckpointEnabled;
         return this;
     }
 }
