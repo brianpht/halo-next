@@ -116,6 +116,22 @@ public final class HaloDB implements AutoCloseable {
         }
     }
 
+    /**
+     * Convenience one-shot replication from this (source) database to {@code target}:
+     * reads the last applied cursor from {@code cursorFile}, pulls the delta after it,
+     * applies it to the target, and atomically persists the new cursor. Equivalent to
+     * {@code new Follower(target, cursorFile).apply(this)}. Idempotent and resumable:
+     * call it repeatedly (for example on a schedule) to keep the target caught up.
+     *
+     * @param target the replica to apply changes to.
+     * @param cursorFile the durable cursor file tracking progress for this replica.
+     * @return the source head sequence after applying (the new cursor).
+     * @throws HaloDBException if the pull, apply, or cursor persist fails.
+     */
+    public long replicateTo(final HaloDB target, final Path cursorFile) throws HaloDBException {
+        return new Follower(target, cursorFile).apply(this);
+    }
+
     public void forEachFileDescriptor(final FileDescriptorConsumer visitor) {
         engine.forEachFileDescriptor(visitor);
     }
