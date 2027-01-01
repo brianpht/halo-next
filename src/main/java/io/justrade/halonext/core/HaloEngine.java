@@ -133,6 +133,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private AgentRunner heartbeatRunner;
 
     private long nextSequenceNumber;
+    private long epoch;
     private int nextFileId;
     private boolean closed;
 
@@ -256,6 +257,34 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         try {
             ensureOpen();
             return nextSequenceNumber - 1;
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    /** Returns the replication epoch (generation) from META; 0 unless promotion bumped it (ADR-0015). */
+    public long epoch() {
+        writeLock.lock();
+        try {
+            ensureOpen();
+            return epoch;
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    /**
+     * Bumps and durably persists the replication epoch, marking this engine a new primary
+     * generation (ADR-0015). A node that later observes a higher epoch than its own steps
+     * down, which prevents persistent split-brain after a failover. Returns the new epoch.
+     */
+    public long promote() throws IOException {
+        writeLock.lock();
+        try {
+            ensureOpen();
+            epoch++;
+            MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize(), epoch);
+            return epoch;
         } finally {
             writeLock.unlock();
         }
@@ -582,7 +611,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 CloseHelper.quietClose(file);
             }
             writeIndexCheckpoint();
-            MetaFile.write(directory.metaFile(), false, false, nextSequenceNumber, options.getMaxFileSize());
+            MetaFile.write(directory.metaFile(), false, false, nextSequenceNumber, options.getMaxFileSize(), epoch);
             directory.sync();
             if (options.isCleanUpInMemoryIndexOnClose()) {
                 index.close();
@@ -681,6 +710,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
 
     private void recover() throws IOException {
         final MetaFile.Meta meta = MetaFile.read(directory.metaFile());
+        epoch = meta.valid ? meta.epoch : 0L;
         boolean recovered = false;
         if (meta.valid && !meta.open && options.isIndexCheckpointEnabled()) {
             recovered = tryFastRecover(meta);
@@ -691,7 +721,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         rebuildDataFileMaxSequenceFromIndex();
 
         openNewWriteFile();
-        MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
+        MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize(), epoch);
         rebuildCatalog();
         // The checkpoint describes the just-recovered clean state; once the engine is
         // open and mutable it no longer matches, so consume it. A fresh one is written on

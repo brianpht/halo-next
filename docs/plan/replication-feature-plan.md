@@ -1,6 +1,6 @@
 # halo-next Replication Feature Plan
 
-Status: Proposed (Sprints 0 - 4 delivered; Sprint 5 proposed)
+Status: In progress (Sprints 0 - 4 delivered; Sprint 5 core delivered, stage 5.5 hardening remaining)
 Owner: halo-next
 Last updated: 2027-01-01
 Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010, ADR-0013)
@@ -200,7 +200,7 @@ resumes from the persisted cursor after a loop restart).
 Acceptance: under steady writes, the follower tracks the live stream and converges to
 the source's live state on quiesce; quickBench within the ADR-0003 budget.
 
-### Sprint 5 - Transport and HA (R5) - PROPOSED
+### Sprint 5 - Transport and HA (R5) - CORE DELIVERED (5.5 hardening remaining)
 
 Goal: replicate across processes / hosts and support failover, reusing the in-process
 change feed (R1/R3), follower (R2), and replay-merge loop (R4) across a byte channel.
@@ -298,14 +298,14 @@ directories. The two models differ in exactly this:
 
 #### Sub-sprints (R5 is the largest sprint; stage it so each step is independently useful)
 
-| Stage | Theme | Deliverable |
-|-------|-------|-------------|
-| 5.0 | ADR-0014 (transport) + ADR-0015 (HA and fencing) | both ADRs accepted |
-| 5.1 | `ChangeSource` interface; refactor `Follower` / `ReplayMerge` to it; wire codec (framing + event encode/decode) | `WireProtocolTest` (round-trip + corrupt-frame, jqwik) |
-| 5.2 | `ReplicationServer` (TCP accept, serve `replayFrom` range, ring-buffer sender, bounded pause) | server unit + loopback test |
-| 5.3 | `ReplicationClient` + `RemoteChangeSource`; wire into `ReplayMerge` | `RemoteReplicationIT` (two engines over loopback converge; incremental; delete; reconnect) |
-| 5.4 | Failover: Case 1 standby-waiter + reclaim; Case 2 promotion API + `META` epoch + demote-on-reconnect | `FailoverIT` (no two active writers; epoch rejects a superseded old primary) |
-| 5.5 | Hardening: reconnect / retry, keepalive timeout, partial / corrupt frame, cross-process soak, docs | system + chaos tests |
+| Stage | Theme | Deliverable | Status |
+|-------|-------|-------------|--------|
+| 5.0 | ADR-0014 (transport) + ADR-0015 (HA and fencing) | both ADRs accepted | DELIVERED |
+| 5.1 | `ChangeSource` interface; refactor `Follower` / `ReplayMerge` to it; wire codec (framing + event encode/decode) | `WireProtocolTest` (round-trip + corrupt-frame, jqwik) | DELIVERED |
+| 5.2 | `ReplicationServer` (TCP accept, serve `replayFrom` range) | loopback IT | DELIVERED |
+| 5.3 | `ReplicationClient` (reconnecting `ChangeSource`); wire into `Follower` / `ReplayMerge` | `RemoteReplicationIT` (two engines over loopback converge; incremental; delete) | DELIVERED |
+| 5.4 | Failover: Case 2 `promote()` + `META` epoch (v2) + epoch handshake; `Arbiter` + `ReplicationAuthenticator` hooks | `FailoverIT` (epoch bump persists; arbiter denies; handshake delivers epoch for fencing) | DELIVERED |
+| 5.5 | Hardening: bounded ring-buffer sender, keepalive timeout, Case 1 standby-waiter helper, cross-process soak / chaos | system + chaos tests | REMAINING |
 
 Deliverables: cross-process replication system test (`RemoteReplicationIT`); failover
 test (`FailoverIT`) asserting no two writers are ever active for the shared-storage case

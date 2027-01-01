@@ -14,15 +14,18 @@ import org.agrona.MutableDirectBuffer;
  * Zero-copy flyweight for the DB metadata block stored in the META file
  * (halo-next Format v1). Fixed size, no trailer.
  *
- * <p>Layout (19 bytes, little-endian):
+ * <p>Layout (v2, 27 bytes, little-endian):
  *
  * <pre>
  *   crc32c(0,4) version(4,1) open(5,1) sequenceNumber(6,8) ioError(14,1)
- *   maxFileSize(15,4)
+ *   maxFileSize(15,4) epoch(19,8)
  * </pre>
  *
  * <p>The {@code open} and {@code ioError} flags gate clean-vs-dirty shutdown
- * detection. The CRC32C covers every byte after the checksum field.
+ * detection. {@code epoch} is the replication generation (ADR-0015), 0 when
+ * replication failover is not used. The CRC32C covers every byte after the
+ * checksum field. A v1 block (19 bytes, no {@code epoch}) is still read for
+ * backward compatibility; see {@code io.justrade.halonext.core.MetaFile}.
  */
 public final class DbMetaDataFlyweight {
 
@@ -32,7 +35,13 @@ public final class DbMetaDataFlyweight {
     public static final int SEQUENCE_NUMBER_OFFSET = 6;
     public static final int IO_ERROR_OFFSET = 14;
     public static final int MAX_FILE_SIZE_OFFSET = 15;
-    public static final int LENGTH = 19;
+    public static final int EPOCH_OFFSET = 19;
+
+    /** Length of a v1 block (no epoch), still accepted on read. */
+    public static final int V1_LENGTH = 19;
+
+    /** Length of the current (v2) block. */
+    public static final int LENGTH = 27;
 
     private MutableDirectBuffer buffer;
     private int offset;
@@ -88,16 +97,30 @@ public final class DbMetaDataFlyweight {
         return this;
     }
 
+    public long epoch() {
+        return buffer.getLong(offset + EPOCH_OFFSET, BYTE_ORDER);
+    }
+
+    public DbMetaDataFlyweight epoch(final long epoch) {
+        buffer.putLong(offset + EPOCH_OFFSET, epoch, BYTE_ORDER);
+        return this;
+    }
+
     public long checksum() {
         return buffer.getInt(offset + CHECKSUM_OFFSET, BYTE_ORDER) & 0xFFFF_FFFFL;
     }
 
-    /** Computes the CRC32C over every byte after the checksum field. */
-    public long computeChecksum() {
-        return Checksums.crc32c(buffer, offset + CHECKSUM_SIZE, LENGTH - CHECKSUM_SIZE);
+    /** Computes the CRC32C over every byte after the checksum field, for a block of {@code totalLength}. */
+    public long computeChecksum(final int totalLength) {
+        return Checksums.crc32c(buffer, offset + CHECKSUM_SIZE, totalLength - CHECKSUM_SIZE);
     }
 
-    /** Computes and writes the checksum. Call after all other fields are set. */
+    /** Computes the CRC32C over the current (v2) block. */
+    public long computeChecksum() {
+        return computeChecksum(LENGTH);
+    }
+
+    /** Computes and writes the checksum for the current (v2) block. Call after all other fields are set. */
     public DbMetaDataFlyweight storeChecksum() {
         buffer.putInt(offset + CHECKSUM_OFFSET, (int) computeChecksum(), BYTE_ORDER);
         return this;
@@ -105,5 +128,10 @@ public final class DbMetaDataFlyweight {
 
     public boolean verifyChecksum() {
         return computeChecksum() == checksum();
+    }
+
+    /** Verifies the checksum for a block of {@code totalLength} (19 for v1, 27 for v2). */
+    public boolean verifyChecksum(final int totalLength) {
+        return computeChecksum(totalLength) == checksum();
     }
 }

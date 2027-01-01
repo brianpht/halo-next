@@ -3,7 +3,7 @@
 
 # ADR-0015: Replication High Availability and Failover Fencing
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Deciders: halo-next
 

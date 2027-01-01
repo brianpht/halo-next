@@ -31,26 +31,42 @@ final class MetaFile {
         final boolean ioError;
         final long sequenceNumber;
         final int maxFileSize;
+        final long epoch;
 
         Meta(
                 final boolean valid,
                 final boolean open,
                 final boolean ioError,
                 final long sequenceNumber,
-                final int maxFileSize) {
+                final int maxFileSize,
+                final long epoch) {
             this.valid = valid;
             this.open = open;
             this.ioError = ioError;
             this.sequenceNumber = sequenceNumber;
             this.maxFileSize = maxFileSize;
+            this.epoch = epoch;
         }
+    }
+
+    private static Meta invalid() {
+        return new Meta(false, false, false, 0, 0, 0);
     }
 
     static Meta read(final Path path) throws IOException {
         if (!Files.exists(path)) {
-            return new Meta(false, false, false, 0, 0);
+            return invalid();
         }
-        final ByteBuffer bb = ByteBuffer.allocateDirect(DbMetaDataFlyweight.LENGTH);
+        final long size = Files.size(path);
+        final int total;
+        if (size == DbMetaDataFlyweight.V1_LENGTH) {
+            total = DbMetaDataFlyweight.V1_LENGTH;
+        } else if (size >= DbMetaDataFlyweight.LENGTH) {
+            total = DbMetaDataFlyweight.LENGTH;
+        } else {
+            return invalid();
+        }
+        final ByteBuffer bb = ByteBuffer.allocateDirect(total);
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             while (bb.hasRemaining()) {
                 if (channel.read(bb) < 0) {
@@ -58,15 +74,19 @@ final class MetaFile {
                 }
             }
         }
-        if (bb.position() < DbMetaDataFlyweight.LENGTH) {
-            return new Meta(false, false, false, 0, 0);
+        if (bb.position() < total) {
+            return invalid();
         }
         final UnsafeBuffer buffer = new UnsafeBuffer(bb);
         final DbMetaDataFlyweight meta = new DbMetaDataFlyweight().wrap(buffer, 0);
-        if (!meta.verifyChecksum()) {
-            return new Meta(false, false, false, 0, 0);
+        final int version = meta.version();
+        final boolean v1 = version == 1 && total == DbMetaDataFlyweight.V1_LENGTH;
+        final boolean v2 = version == Format.META_VERSION && total == DbMetaDataFlyweight.LENGTH;
+        if ((!v1 && !v2) || !meta.verifyChecksum(total)) {
+            return invalid();
         }
-        return new Meta(true, meta.open(), meta.ioError(), meta.sequenceNumber(), meta.maxFileSize());
+        final long epoch = v2 ? meta.epoch() : 0L;
+        return new Meta(true, meta.open(), meta.ioError(), meta.sequenceNumber(), meta.maxFileSize(), epoch);
     }
 
     static void write(
@@ -74,7 +94,8 @@ final class MetaFile {
             final boolean open,
             final boolean ioError,
             final long sequenceNumber,
-            final int maxFileSize)
+            final int maxFileSize,
+            final long epoch)
             throws IOException {
         final ByteBuffer bb = ByteBuffer.allocateDirect(DbMetaDataFlyweight.LENGTH);
         final UnsafeBuffer buffer = new UnsafeBuffer(bb);
@@ -85,6 +106,7 @@ final class MetaFile {
                 .ioError(ioError)
                 .sequenceNumber(sequenceNumber)
                 .maxFileSize(maxFileSize)
+                .epoch(epoch)
                 .storeChecksum();
         bb.clear().limit(DbMetaDataFlyweight.LENGTH);
         try (FileChannel channel = FileChannel.open(
