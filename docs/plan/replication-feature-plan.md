@@ -202,24 +202,115 @@ the source's live state on quiesce; quickBench within the ADR-0003 budget.
 
 ### Sprint 5 - Transport and HA (R5) - PROPOSED
 
-Goal: replicate across processes / hosts and support failover.
+Goal: replicate across processes / hosts and support failover, reusing the in-process
+change feed (R1/R3), follower (R2), and replay-merge loop (R4) across a byte channel.
+Deliver both HA models, with shared-nothing streaming as the cost-effective default and
+shared-storage fencing as an optional path for deployments that already have shared
+storage. Decisions are recorded in ADR-0014 (transport) and ADR-0015 (HA and fencing).
 
-- Transport decision ADR: file/segment shipping over a byte channel vs Aeron
-  IPC/UDP + SBE (which introduces the Aeron dependency). Evaluate against the
-  project's no-Aeron-by-default stance.
-- A source-side server that serves `replayFrom` ranges and a follower client that
-  consumes them over the chosen transport, reusing the flyweight record formats.
-- Failover: promote a follower to writer only after fencing the old writer via the
-  mark file (ADR-0007), preserving single-writer.
+Key idea: the in-process `ChangeConsumer` boundary is the seam to take over the wire.
+The source serializes each `onPut` / `onDelete` into a framed message; the follower reads
+frames and replays them into its local apply path, so `replayFrom` + `Follower` +
+`ReplayMerge` are reused unchanged behind a `ChangeSource` interface.
 
-Deliverables: cross-process replication system test; failover test that asserts no
-two writers are ever active (mark-file fencing).
+```mermaid
+flowchart LR
+    subgraph Primary [Primary - writer]
+        ENG1[HaloDB engine]
+        SRV[ReplicationServer - TCP]
+        ENG1 -->|replayFrom range| SRV
+    end
+    subgraph Standby [Standby - read replica, own directory]
+        CLI[ReplicationClient - AgentRunner]
+        ENG2[HaloDB engine - applies delta]
+        CUR[(CursorFile)]
+        CLI -->|onPut / onDelete| ENG2
+        CLI --> CUR
+    end
+    SRV -->|framed record / tombstone events + END head| CLI
+    CLI -->|REPLAY_REQUEST fromSequence| SRV
+```
 
-Acceptance: a follower on a second process converges and can be promoted safely;
-split-brain is prevented by mark-file fencing.
+#### Transport (ADR-0014)
 
-Risks: largest and most dependency-sensitive sprint; strictly gated behind the
-transport ADR and the single-writer fencing guarantee.
+- Default: a neutral byte-channel protocol over TCP (`SocketChannel`), reusing the
+  existing `RecordFlyweight` / `TombstoneFlyweight` as payloads. No Aeron dependency,
+  reliable-ordered delivery matches the sequential cursor, testable on loopback.
+- Aeron IPC/UDP + SBE is deferred behind a later ADR (only if UDP / multicast fanout is
+  needed); it would introduce the Aeron dependency the project avoids.
+- Framing (reliable ordered stream): `[1B type][4B length LE][payload]`.
+
+  | Type | Direction | Payload |
+  |------|-----------|---------|
+  | `REPLAY_REQUEST` | client -> server | `fromSequence(8B)` |
+  | `PUT_EVENT` | server -> client | `RecordFlyweight` bytes (CRC32C already present) |
+  | `DELETE_EVENT` | server -> client | `TombstoneFlyweight` bytes |
+  | `END` | server -> client | `headSequence(8B)` - the new cursor for this range |
+  | `ERROR` | server -> client | `code(4B)` |
+  | `KEEPALIVE` | both | empty (liveness / timeout) |
+
+- Backpressure: `replayFrom` pauses the source's compaction for the scan, so the server
+  must not block on a slow socket. The server copies events into a bounded Agrona
+  `OneToOneRingBuffer` drained by a separate sender thread, so `replayFrom` blocks only
+  when the ring is full (a bounded compaction pause). The incremental feed (R3) keeps
+  each delta small; the ring buffer absorbs large catch-up backlogs.
+- Threading (default, revisit in ADR-0014): blocking thread-per-connection on the server
+  (followers are few) plus the client loop as an `AgentRunner` (mirrors `ReplayMerge`).
+- Wire security (default): hooks only; TLS / auth is a deployment concern (for example a
+  TLS-terminating proxy). Revisit if an in-protocol auth token is required.
+
+#### HA and failover (ADR-0015)
+
+The mark file (ADR-0007) fences a single directory; it cannot elect a primary across
+directories. The two models differ in exactly this:
+
+- Case 1 - shared-storage fencing (optional): primary and standby point at the same
+  directory on shared storage; only one holds the mark file as active writer, the other
+  waits. On primary death the mark file goes stale and the standby reclaims it. This is
+  true, coordinator-free fencing (no two active writers on that directory). Trade-off:
+  it depends on shared-storage infrastructure (for example EBS multi-attach io2 or EFS),
+  which raises AWS cost and is not available on every instance type; and the activity
+  timeout must exceed the worst-case pause. Streaming replication is not needed for data
+  in this model. halo-next already provides the primitive (`HaloMarkFile`); this sprint
+  adds a thin standby-waiter helper and the failover test.
+- Case 2 - shared-nothing streaming (default): each node has its own directory and local
+  storage; the standby follows the primary over TCP into its own directory. Promotion
+  stops the `ReplicationClient` loop and starts accepting application writes directly.
+  Because the two directories have independent mark files, the mark file cannot prevent a
+  surviving-but-partitioned old primary from also writing (split-brain).
+  - Fencing signal without a coordinator: a monotonic `epoch` (generation) stored in
+    `META`, bumped on promotion and exchanged in the protocol handshake. A node that
+    observes a higher epoch than its own demotes and refuses to act as primary. This
+    prevents persistent split-brain (divergence that survives reconnection).
+  - Documented limit: during a partition, before contact is re-established, a partitioned
+    old primary can still accept writes that must later be discarded. Preventing transient
+    dual-writes requires an external lease / quorum / STONITH and is out of scope.
+  - This adds an `epoch` field to `META` (format version bump + ADR-0015).
+
+#### Sub-sprints (R5 is the largest sprint; stage it so each step is independently useful)
+
+| Stage | Theme | Deliverable |
+|-------|-------|-------------|
+| 5.0 | ADR-0014 (transport) + ADR-0015 (HA and fencing) | both ADRs accepted |
+| 5.1 | `ChangeSource` interface; refactor `Follower` / `ReplayMerge` to it; wire codec (framing + event encode/decode) | `WireProtocolTest` (round-trip + corrupt-frame, jqwik) |
+| 5.2 | `ReplicationServer` (TCP accept, serve `replayFrom` range, ring-buffer sender, bounded pause) | server unit + loopback test |
+| 5.3 | `ReplicationClient` + `RemoteChangeSource`; wire into `ReplayMerge` | `RemoteReplicationIT` (two engines over loopback converge; incremental; delete; reconnect) |
+| 5.4 | Failover: Case 1 standby-waiter + reclaim; Case 2 promotion API + `META` epoch + demote-on-reconnect | `FailoverIT` (no two active writers; epoch rejects a superseded old primary) |
+| 5.5 | Hardening: reconnect / retry, keepalive timeout, partial / corrupt frame, cross-process soak, docs | system + chaos tests |
+
+Deliverables: cross-process replication system test (`RemoteReplicationIT`); failover
+test (`FailoverIT`) asserting no two writers are ever active for the shared-storage case
+and that the epoch token rejects a superseded old primary for the shared-nothing case;
+ADR-0014 and ADR-0015.
+
+Acceptance: a follower in a second process converges and keeps up over TCP; a standby can
+be promoted; shared-storage failover never runs two active writers (mark-file fencing);
+shared-nothing promotion prevents persistent split-brain via the epoch token, with the
+transient-partition limit documented.
+
+Risks: largest and most dependency-sensitive sprint; strictly staged and gated behind
+ADR-0014 and ADR-0015. Honest about the fencing boundary: full automatic split-brain
+prevention across hosts needs external coordination and is out of scope.
 
 ## 6. Testing Strategy
 
@@ -229,7 +320,7 @@ transport ADR and the single-writer fencing guarantee.
 | Follower (R2)| `FollowerIT`: crash mid-apply then converge; cursor round-trip and corruption |
 | Incremental (R3) | `IncrementalFeedIT`: delta-sized reads; min/max-sequence skipping        |
 | Replay-merge (R4)| `ReplayMergeIT`: bounded lag under load; convergence on quiesce          |
-| Transport/HA (R5)| cross-process convergence; failover with mark-file fencing (no split-brain)|
+| Transport/HA (R5)| `WireProtocolTest`, `RemoteReplicationIT` (cross-process converge), `FailoverIT` (no two writers; epoch rejects superseded primary) |
 | Regression   | existing crash-recovery, compaction, mark-file, catalog suites               |
 | Performance  | `jmh -PquickBench`: hot path within ADR-0003 budget every sprint             |
 
@@ -243,8 +334,10 @@ directories, identical reads after reopen, idempotent re-apply.
 | Full-scan cost per feed call                  | Slow sync on big data  | Sprint 3 incremental cursor (min/max sequence skip)              |
 | Eventual-consistency boundary confuses users  | Wrong expectations     | Document state-delta semantics; idempotent resumable cursor      |
 | Follower double-apply after crash             | Divergence             | Idempotent delivery; persisted CRC-gated cursor (Sprint 2)       |
-| Adopting Aeron for transport                  | Unwanted dependency    | Gate behind Sprint 5 ADR; offer a file-shipping alternative      |
-| Promotion causing two writers (split-brain)   | Data corruption        | Mark-file fencing (ADR-0007) before promotion                    |
+| Adopting Aeron for transport                  | Unwanted dependency    | ADR-0014: default to a neutral TCP byte-channel; Aeron deferred  |
+| Promotion causing two writers (split-brain)   | Data corruption        | Shared-storage: mark-file fencing (ADR-0007). Shared-nothing: `META` epoch rejects a superseded primary; transient-partition limit documented (ADR-0015) |
+| Shared-storage infra cost / availability      | Expensive, not portable | Make it optional; shared-nothing streaming is the default path  |
+| Slow follower stalls source compaction        | Latency regression     | Bounded ring-buffer sender so `replayFrom` pause is bounded (R5) |
 | Replication saturating IO                     | Latency regression     | Rate-limit the follower loop (as compaction is rate-limited)     |
 
 ## 8. Definition of Done (per sprint)
@@ -265,5 +358,10 @@ directories, identical reads after reopen, idempotent re-apply.
   (next to `META`) rather than returned per call?
 - Sprint 3: RESOLVED (ADR-0013). Per-file max sequence is an in-memory index rebuilt
   on open, not a catalog-descriptor field; no format bump or sidecar was needed.
-- Sprint 5: adopt Aeron for transport (mirrors Aeron Archive, adds a dependency) or
-  ship segments over a neutral byte channel to stay Agrona-only?
+- Sprint 5: transport RESOLVED in ADR-0014 (neutral TCP byte-channel, no Aeron by
+  default). HA scope RESOLVED in ADR-0015: deliver both shared-storage fencing (optional)
+  and shared-nothing streaming (default) with a `META` epoch token; automatic cross-host
+  leader election stays out of scope.
+- Sprint 5 open (for ADR-0015 review): confirm the `META` epoch field (on-disk format
+  bump); server threading (thread-per-connection vs Agrona NIO selector); and whether an
+  in-protocol auth token is needed or TLS stays a deployment concern.
