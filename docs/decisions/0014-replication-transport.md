@@ -38,13 +38,15 @@ reusing the existing on-disk flyweights as the wire payload. No Aeron dependency
   - `DELETE_EVENT` = `TombstoneFlyweight` bytes (header + key).
   - `END{headSequence:8}` server to client - the new cursor for the range.
   - `ERROR{code:4}` and `KEEPALIVE{}` for failures and liveness.
-- Backpressure: `replayFrom` pauses the source's compaction for the scan, so a slow
-  follower must not extend that pause without bound. The target design copies events into
-  a bounded Agrona `OneToOneRingBuffer` drained by a dedicated sender thread, so
-  `replayFrom` blocks only when the ring is full. The first cut (stage 5.3) writes events
-  directly on the handler thread (simple and correct on a responsive link) and the bounded
-  ring-buffer sender is a stage 5.5 hardening item; the incremental feed (R3) keeps each
-  delta small, so the direct-write pause is proportional to the delta in the common case.
+- Backpressure and liveness: the shipped server writes events directly on the handler
+  thread (zero per-event allocation) and relies on an idle read timeout to drop a silent
+  or dead connection; the reconnecting client re-handshakes after any drop. Because the
+  incremental feed (R3) keeps each delta small, the direct-write compaction pause is
+  proportional to the delta in the common case. A bounded decoupling (a sender thread
+  draining a bounded buffer) would bound the pause even under a persistently slow follower;
+  it is deferred to stage 5.6 because a fixed-slot ring buffer caps the record size and a
+  byte[] frame queue adds per-event allocation, so the zero-allocation direct path is
+  preferred until a throttled-follower benchmark justifies the change.
 - Threading: blocking thread-per-connection on the server (followers are few), because
   `replayFrom` is a blocking, IO-bound call that pauses the source's compaction - running
   it on a shared NIO event loop would stall every connection during a scan and force the

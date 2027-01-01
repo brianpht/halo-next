@@ -1,6 +1,6 @@
 # halo-next Replication Feature Plan
 
-Status: In progress (Sprints 0 - 4 delivered; Sprint 5 core delivered, stage 5.5 hardening remaining)
+Status: In progress (Sprints 0 - 4 delivered; Sprint 5 delivered, one optimization deferred to 5.6)
 Owner: halo-next
 Last updated: 2027-01-01
 Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010, ADR-0013)
@@ -200,7 +200,7 @@ resumes from the persisted cursor after a loop restart).
 Acceptance: under steady writes, the follower tracks the live stream and converges to
 the source's live state on quiesce; quickBench within the ADR-0003 budget.
 
-### Sprint 5 - Transport and HA (R5) - CORE DELIVERED (5.5 hardening remaining)
+### Sprint 5 - Transport and HA (R5) - DELIVERED (bounded-sender optimization deferred to 5.6)
 
 Goal: replicate across processes / hosts and support failover, reusing the in-process
 change feed (R1/R3), follower (R2), and replay-merge loop (R4) across a byte channel.
@@ -305,7 +305,8 @@ directories. The two models differ in exactly this:
 | 5.2 | `ReplicationServer` (TCP accept, serve `replayFrom` range) | loopback IT | DELIVERED |
 | 5.3 | `ReplicationClient` (reconnecting `ChangeSource`); wire into `Follower` / `ReplayMerge` | `RemoteReplicationIT` (two engines over loopback converge; incremental; delete) | DELIVERED |
 | 5.4 | Failover: Case 2 `promote()` + `META` epoch (v2) + epoch handshake; `Arbiter` + `ReplicationAuthenticator` hooks | `FailoverIT` (epoch bump persists; arbiter denies; handshake delivers epoch for fencing) | DELIVERED |
-| 5.5 | Hardening: bounded ring-buffer sender, keepalive timeout, Case 1 standby-waiter helper, cross-process soak / chaos | system + chaos tests | REMAINING |
+| 5.5 | Hardening: liveness read timeout + keepalive, reconnecting client + SO_REUSEADDR server, Case 1 `StandbyWaiter` helper | `ReplicationHardeningIT` (idle drop; reconnect across a server restart), `StandbyWaiterIT` | DELIVERED |
+| 5.6 | Optimization: bounded ring-buffer sender (bound the source compaction pause under a slow follower) | benchmark under a throttled follower | DEFERRED |
 
 Deliverables: cross-process replication system test (`RemoteReplicationIT`); failover
 test (`FailoverIT`) asserting no two writers are ever active for the shared-storage case

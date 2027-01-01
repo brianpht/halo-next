@@ -14,6 +14,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.EOFException;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Collections;
@@ -34,8 +35,12 @@ import java.util.Set;
  */
 public final class ReplicationServer implements AutoCloseable {
 
+    /** Default idle read timeout after which a silent connection is dropped. */
+    public static final int DEFAULT_SO_TIMEOUT_MS = 30_000;
+
     private final HaloDB source;
     private final ReplicationAuthenticator authenticator;
+    private final int soTimeoutMs;
     private final ServerSocket serverSocket;
     private final Set<Socket> connections = Collections.synchronizedSet(new HashSet<>());
     private final Thread acceptThread;
@@ -43,15 +48,25 @@ public final class ReplicationServer implements AutoCloseable {
 
     /** Opens a server bound to {@code port} (0 for an ephemeral port), accepting all connections. */
     public ReplicationServer(final HaloDB source, final int port) throws IOException {
-        this(source, port, ReplicationAuthenticator.ACCEPT_ALL);
+        this(source, port, ReplicationAuthenticator.ACCEPT_ALL, DEFAULT_SO_TIMEOUT_MS);
     }
 
     /** Opens a server bound to {@code port} (0 for an ephemeral port) with the given authenticator. */
     public ReplicationServer(final HaloDB source, final int port, final ReplicationAuthenticator authenticator)
             throws IOException {
+        this(source, port, authenticator, DEFAULT_SO_TIMEOUT_MS);
+    }
+
+    /** Opens a server with an explicit idle read timeout (0 for none); a silent connection is dropped after it. */
+    public ReplicationServer(
+            final HaloDB source, final int port, final ReplicationAuthenticator authenticator, final int soTimeoutMs)
+            throws IOException {
         this.source = source;
         this.authenticator = authenticator;
-        this.serverSocket = new ServerSocket(port);
+        this.soTimeoutMs = soTimeoutMs;
+        this.serverSocket = new ServerSocket();
+        this.serverSocket.setReuseAddress(true);
+        this.serverSocket.bind(new InetSocketAddress(port));
         this.acceptThread = new Thread(this::acceptLoop, "halo-replication-accept");
         this.acceptThread.setDaemon(true);
     }
@@ -84,6 +99,13 @@ public final class ReplicationServer implements AutoCloseable {
 
     private void handle(final Socket socket) {
         final WireCodec codec = new WireCodec();
+        try {
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(soTimeoutMs);
+        } catch (final IOException e) {
+            connections.remove(socket);
+            return;
+        }
         try (socket;
                 DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()))) {
@@ -155,6 +177,9 @@ public final class ReplicationServer implements AutoCloseable {
                     out.writeByte(ReplicationProtocol.MSG_END);
                     out.writeLong(head);
                     out.flush();
+                }
+                case ReplicationProtocol.MSG_KEEPALIVE -> {
+                    // Liveness ping; nothing to send back, the read itself refreshed the deadline.
                 }
                 default -> throw new IOException("unexpected message type: " + type);
             }
