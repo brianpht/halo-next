@@ -254,10 +254,13 @@ flowchart LR
   `OneToOneRingBuffer` drained by a separate sender thread, so `replayFrom` blocks only
   when the ring is full (a bounded compaction pause). The incremental feed (R3) keeps
   each delta small; the ring buffer absorbs large catch-up backlogs.
-- Threading (default, revisit in ADR-0014): blocking thread-per-connection on the server
-  (followers are few) plus the client loop as an `AgentRunner` (mirrors `ReplayMerge`).
-- Wire security (default): hooks only; TLS / auth is a deployment concern (for example a
-  TLS-terminating proxy). Revisit if an in-protocol auth token is required.
+- Threading (ADR-0014): blocking thread-per-connection on the server (followers are few,
+  and `replayFrom` is a blocking, compaction-pausing scan that would stall a shared NIO
+  event loop) plus the client loop as an `AgentRunner` (mirrors `ReplayMerge`).
+- Wire security (ADR-0014): TLS / auth is a deployment concern (private network or
+  TLS-terminating proxy); the handshake exposes a pluggable `ReplicationAuthenticator`
+  (default accept-all with a doc warning) so a deployment can enforce a token or mTLS
+  without the library bundling crypto.
 
 #### HA and failover (ADR-0015)
 
@@ -279,13 +282,19 @@ directories. The two models differ in exactly this:
   Because the two directories have independent mark files, the mark file cannot prevent a
   surviving-but-partitioned old primary from also writing (split-brain).
   - Fencing signal without a coordinator: a monotonic `epoch` (generation) stored in
-    `META`, bumped on promotion and exchanged in the protocol handshake. A node that
-    observes a higher epoch than its own demotes and refuses to act as primary. This
-    prevents persistent split-brain (divergence that survives reconnection).
+    `META` (v2: append `epoch(19,8)`, `META_VERSION = 2`, backward-compatible read so an
+    upgrade needs no dirty replay), bumped on promotion and exchanged in the protocol
+    handshake. A node that observes a higher epoch than its own demotes and refuses to act
+    as primary. This prevents persistent split-brain (divergence that survives reconnect).
+  - Promotion is an explicit minimal `promote()` on the follower handle (stop loop, bump +
+    fsync epoch, mark serving); a demoted old primary re-seeds (full re-sync) rather than
+    auto-merging a diverged tail. An optional pluggable `Arbiter` (external lease) hook,
+    called by `promote()` with a no-op default, lets deployments add partition-safe
+    failover without halo-next bundling a coordinator.
   - Documented limit: during a partition, before contact is re-established, a partitioned
     old primary can still accept writes that must later be discarded. Preventing transient
-    dual-writes requires an external lease / quorum / STONITH and is out of scope.
-  - This adds an `epoch` field to `META` (format version bump + ADR-0015).
+    dual-writes requires the optional `Arbiter` / external lease / STONITH; the epoch alone
+    does not.
 
 #### Sub-sprints (R5 is the largest sprint; stage it so each step is independently useful)
 
@@ -359,9 +368,10 @@ directories, identical reads after reopen, idempotent re-apply.
 - Sprint 3: RESOLVED (ADR-0013). Per-file max sequence is an in-memory index rebuilt
   on open, not a catalog-descriptor field; no format bump or sidecar was needed.
 - Sprint 5: transport RESOLVED in ADR-0014 (neutral TCP byte-channel, no Aeron by
-  default). HA scope RESOLVED in ADR-0015: deliver both shared-storage fencing (optional)
-  and shared-nothing streaming (default) with a `META` epoch token; automatic cross-host
-  leader election stays out of scope.
-- Sprint 5 open (for ADR-0015 review): confirm the `META` epoch field (on-disk format
-  bump); server threading (thread-per-connection vs Agrona NIO selector); and whether an
-  in-protocol auth token is needed or TLS stays a deployment concern.
+  default; blocking thread-per-connection server; TLS / auth a deployment concern with a
+  pluggable `ReplicationAuthenticator` hook). HA scope RESOLVED in ADR-0015: deliver both
+  shared-storage fencing (optional) and shared-nothing streaming (default) with a `META`
+  epoch token (v2, backward-compatible read) and an explicit `promote()` plus an optional
+  external-fencing `Arbiter` hook; automatic cross-host leader election stays out of scope.
+- Sprint 5 remaining (later ADR): automatic divergence reconciliation for a demoted old
+  primary (the first cut requires a re-seed); chunking very large catch-up ranges.

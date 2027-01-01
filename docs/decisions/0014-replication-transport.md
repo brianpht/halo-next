@@ -42,11 +42,17 @@ reusing the existing on-disk flyweights as the wire payload. No Aeron dependency
   drained by a dedicated sender thread, so `replayFrom` (which pauses the source's
   compaction) blocks only when the ring is full - a bounded compaction pause rather
   than one that tracks a slow client.
-- Threading (proposed, open): blocking thread-per-connection on the server (followers
-  are few); the client loop is an `AgentRunner` mirroring `ReplayMerge`.
-- Security (proposed, open): transport security (TLS) and authentication are a
-  deployment concern (for example a TLS-terminating sidecar); the protocol leaves a
-  handshake hook but does not mandate an in-protocol auth token in the first cut.
+- Threading: blocking thread-per-connection on the server (followers are few), because
+  `replayFrom` is a blocking, IO-bound call that pauses the source's compaction - running
+  it on a shared NIO event loop would stall every connection during a scan and force the
+  scan onto worker threads anyway. The client loop is an `AgentRunner` mirroring
+  `ReplayMerge`. Revisit a NIO reactor only if fan-out to many replicas grows large.
+- Security: transport security (TLS) and authentication are a deployment concern (for
+  example a TLS-terminating sidecar, a private network, or an SSH tunnel). halo-next
+  bundles no crypto. The handshake exposes a pluggable `ReplicationAuthenticator`
+  (a user functional interface returning accept / reject) so a deployment can enforce a
+  token or mTLS identity without the library rolling its own auth; the default accepts
+  all with a prominent doc warning to run over a private network or TLS proxy.
 
 ## Consequences
 
@@ -69,6 +75,7 @@ client still bounds throughput (mitigated by the ring buffer, not unbounded paus
 
 ## Open Questions (for review)
 
-- Server threading: blocking thread-per-connection vs a single Agrona NIO selector Agent.
-- In-protocol auth token now, or keep TLS / auth purely a deployment concern.
 - Chunking very large catch-up ranges vs relying on the bounded ring buffer alone.
+- (Resolved) Server threading: blocking thread-per-connection, see Decision.
+- (Resolved) Auth: deployment concern plus a pluggable `ReplicationAuthenticator` hook,
+  see Decision.

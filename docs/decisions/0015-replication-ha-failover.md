@@ -59,8 +59,41 @@ node's history). Preventing transient dual-writes requires an external lease / q
 STONITH and is out of scope. This keeps halo-next honest: Case 2 prevents persistent, not
 transient, split-brain.
 
-On-disk impact: Case 2 adds an `epoch` field to the `META` block - a format version bump
-governed by this ADR. The record / index-entry / tombstone layouts are unchanged.
+On-disk impact: Case 2 adds an `epoch` field to the `META` block. META v1 is 19 bytes
+(`crc32c(0,4) version(4,1) open(5,1) sequenceNumber(6,8) ioError(14,1) maxFileSize(15,4)`);
+META v2 appends `epoch(19,8)` for a 27-byte block and bumps `META_VERSION` to 2. `epoch`
+defaults to 0 (deployments without replication never bump it). To keep upgrades seamless,
+the reader accepts both v1 (treating `epoch` as 0) and v2, while the writer always emits
+v2; this avoids turning a clean v1 META into a one-time dirty full replay. The CRC32C
+already covers the appended field; the record / index-entry / tombstone layouts are
+unchanged.
+
+### Promotion (shared-nothing)
+
+Before promotion the standby's engine is already the single writer of its own directory
+(it applies replicated put / delete as ordinary engine writes) with a running client loop
+and META epoch `E`. Promotion is a small, explicit operation:
+
+1. Stop the client loop (stop pulling from the old primary).
+2. Ensure the last applied cursor is persisted (already crash-safe, ADR-0002 / Sprint 2).
+3. Bump and fsync `epoch` to `E + 1` in META (the fencing token).
+4. Accept application writes directly; the monotonic sequence-number space continues.
+5. Optionally start a `ReplicationServer` so downstream replicas can follow the new primary.
+
+When the old primary rejoins, the handshake exchanges epochs; seeing `E + 1 > E` it demotes
+(stops accepting writes and becomes a follower). Because its partitioned tail may have
+diverged, the first cut chooses safety: the demoted old primary refuses to auto-merge and
+requires a re-seed (full re-sync into a fresh directory) rather than silently merging or
+losing data. Automatic divergence-point reconciliation is deferred.
+
+Promotion is exposed as an explicit, minimal `promote()` operation on the follower handle
+(atomic stop-loop + epoch bump + mark-serving; programmable and testable) rather than an
+error-prone manual operator procedure. For deployments that want to also prevent transient
+dual-writes during a partition, promotion calls an optional user-supplied `Arbiter`
+(external lease, for example an etcd / ZooKeeper / DynamoDB conditional write) before
+completing; the default is a no-op. This layers cleanly: `promote()` plus the epoch token
+prevents persistent split-brain out of the box, and an injected `Arbiter` adds
+partition-safe failover without halo-next bundling a coordinator.
 
 ## Consequences
 
@@ -86,8 +119,9 @@ fencing; Case 2 requires a `META` format bump and epoch handshake logic.
 
 ## Open Questions (for review)
 
-- Confirm the `META` epoch field and its format version bump.
-- Expose promotion as an explicit `HaloDB` operation, or keep it an operator procedure
-  (stop follower, reopen for writes) with the epoch check in the handshake.
-- Whether to add an optional pluggable fencing hook (external lease token) for
-  deployments that do want partition-safe failover, without bundling a coordinator.
+- (Resolved) `META` epoch field and format bump: confirmed - META v2 appends `epoch(19,8)`,
+  `META_VERSION = 2`, backward-compatible read. See the Case 2 on-disk impact.
+- (Resolved) Promotion surface: an explicit minimal `promote()` operation plus an optional
+  pluggable `Arbiter` (external lease) hook. See Promotion.
+- Re-seed vs automatic divergence reconciliation for a demoted old primary: the first cut
+  requires a re-seed; automatic rollback-to-common-ancestor is deferred to a later ADR.
