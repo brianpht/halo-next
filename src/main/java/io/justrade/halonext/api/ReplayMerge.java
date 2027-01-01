@@ -35,7 +35,7 @@ public final class ReplayMerge implements AutoCloseable {
     /** Default idle sleep between polls when the replica is caught up. */
     public static final long DEFAULT_IDLE_INTERVAL_MS = 10;
 
-    private final HaloDB source;
+    private final ChangeSource source;
     private final Follower follower;
     private final AgentRunner runner;
 
@@ -52,7 +52,7 @@ public final class ReplayMerge implements AutoCloseable {
      * @param cursorFile the durable cursor file tracking the replica's progress.
      * @throws HaloDBException if the cursor file cannot be read.
      */
-    public ReplayMerge(final HaloDB source, final HaloDB target, final Path cursorFile) throws HaloDBException {
+    public ReplayMerge(final ChangeSource source, final HaloDB target, final Path cursorFile) throws HaloDBException {
         this(source, target, cursorFile, DEFAULT_IDLE_INTERVAL_MS);
     }
 
@@ -66,7 +66,7 @@ public final class ReplayMerge implements AutoCloseable {
      *     (the loop rate limit); must be positive.
      * @throws HaloDBException if the cursor file cannot be read.
      */
-    public ReplayMerge(final HaloDB source, final HaloDB target, final Path cursorFile, final long idleIntervalMs)
+    public ReplayMerge(final ChangeSource source, final HaloDB target, final Path cursorFile, final long idleIntervalMs)
             throws HaloDBException {
         if (idleIntervalMs <= 0) {
             throw new IllegalArgumentException("idleIntervalMs must be positive, was " + idleIntervalMs);

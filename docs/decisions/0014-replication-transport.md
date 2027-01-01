@@ -3,7 +3,7 @@
 
 # ADR-0014: Replication Transport
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2027-01-01
 - Deciders: halo-next
 
@@ -38,10 +38,13 @@ reusing the existing on-disk flyweights as the wire payload. No Aeron dependency
   - `DELETE_EVENT` = `TombstoneFlyweight` bytes (header + key).
   - `END{headSequence:8}` server to client - the new cursor for the range.
   - `ERROR{code:4}` and `KEEPALIVE{}` for failures and liveness.
-- Backpressure: the server copies events into a bounded Agrona `OneToOneRingBuffer`
-  drained by a dedicated sender thread, so `replayFrom` (which pauses the source's
-  compaction) blocks only when the ring is full - a bounded compaction pause rather
-  than one that tracks a slow client.
+- Backpressure: `replayFrom` pauses the source's compaction for the scan, so a slow
+  follower must not extend that pause without bound. The target design copies events into
+  a bounded Agrona `OneToOneRingBuffer` drained by a dedicated sender thread, so
+  `replayFrom` blocks only when the ring is full. The first cut (stage 5.3) writes events
+  directly on the handler thread (simple and correct on a responsive link) and the bounded
+  ring-buffer sender is a stage 5.5 hardening item; the incremental feed (R3) keeps each
+  delta small, so the direct-write pause is proportional to the delta in the common case.
 - Threading: blocking thread-per-connection on the server (followers are few), because
   `replayFrom` is a blocking, IO-bound call that pauses the source's compaction - running
   it on a shared NIO event loop would stall every connection during a scan and force the

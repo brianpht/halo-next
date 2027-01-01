@@ -18,7 +18,7 @@ import java.nio.file.Paths;
  * Public facade for the halo-next embedded key-value store: a fast, persistent,
  * append-only engine with an off-heap index and background compaction.
  */
-public final class HaloDB implements AutoCloseable {
+public final class HaloDB implements AutoCloseable, ChangeSource {
 
     private final HaloEngine engine;
 
@@ -77,6 +77,38 @@ public final class HaloDB implements AutoCloseable {
      */
     public long headSequenceNumber() {
         return engine.headSequenceNumber();
+    }
+
+    /** Returns the replication epoch (generation) from META; 0 unless a promotion bumped it (ADR-0015). */
+    public long epoch() {
+        return engine.epoch();
+    }
+
+    /**
+     * Promotes this database to a new primary generation: bumps and durably persists the
+     * replication epoch (ADR-0015). A node that later observes a higher epoch steps down,
+     * preventing persistent split-brain after a failover. Returns the new epoch.
+     */
+    public long promote() throws HaloDBException {
+        try {
+            return engine.promote();
+        } catch (final IOException ex) {
+            throw new HaloDBException(ex);
+        }
+    }
+
+    /**
+     * Promotes this database only after {@code arbiter} grants leadership (ADR-0015). Use an
+     * external-lease arbiter to also prevent transient dual-writes during a partition; with
+     * the default {@link Arbiter#ALWAYS} this is equivalent to {@link #promote()}.
+     *
+     * @throws HaloDBException if the arbiter denies leadership or the epoch cannot be persisted.
+     */
+    public long promote(final Arbiter arbiter) throws HaloDBException {
+        if (!arbiter.acquireLeadership()) {
+            throw new HaloDBException("promotion denied: arbiter did not grant leadership");
+        }
+        return promote();
     }
 
     public HaloDBKeyIterator newKeyIterator() {

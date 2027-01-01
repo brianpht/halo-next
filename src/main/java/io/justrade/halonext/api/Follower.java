@@ -64,7 +64,7 @@ public final class Follower {
      * @return the source head sequence after applying (the new cursor).
      * @throws HaloDBException if the pull, apply, or cursor persist fails.
      */
-    public long apply(final HaloDB source) throws HaloDBException {
+    public long apply(final ChangeSource source) throws HaloDBException {
         final long head = source.replayFrom(cursor + 1, applier);
         if (head > cursor) {
             try {
