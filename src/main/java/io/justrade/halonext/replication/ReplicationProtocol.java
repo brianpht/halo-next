@@ -25,6 +25,7 @@ final class ReplicationProtocol {
     static final int MSG_DELETE = 7;
     static final int MSG_END = 8;
     static final int MSG_ERROR = 9;
+    static final int MSG_KEEPALIVE = 10;
 
     static final int ERROR_VERSION_MISMATCH = 1;
     static final int ERROR_UNAUTHENTICATED = 2;

@@ -31,6 +31,7 @@ public final class ReplicationClient implements ChangeSource, AutoCloseable {
     private final int port;
     private final byte[] token;
     private final int connectTimeoutMs;
+    private final int readTimeoutMs;
     private final WireCodec codec = new WireCodec();
 
     private Socket socket;
@@ -39,17 +40,33 @@ public final class ReplicationClient implements ChangeSource, AutoCloseable {
     private boolean connected;
     private long sourceEpoch;
 
-    /** Connects lazily to {@code host:port} with no auth token and a 10s connect timeout. */
+    /** Connects lazily to {@code host:port} with no auth token, a 10s connect timeout, and no read timeout. */
     public ReplicationClient(final String host, final int port) {
-        this(host, port, new byte[0], 10_000);
+        this(host, port, new byte[0], 10_000, 0);
     }
 
     /** Connects lazily to {@code host:port}, presenting {@code token} and using {@code connectTimeoutMs}. */
     public ReplicationClient(final String host, final int port, final byte[] token, final int connectTimeoutMs) {
+        this(host, port, token, connectTimeoutMs, 0);
+    }
+
+    /**
+     * Connects lazily to {@code host:port}.
+     *
+     * @param readTimeoutMs socket read timeout in milliseconds (0 for none); a stalled server
+     *     beyond this drops the connection so the next call reconnects.
+     */
+    public ReplicationClient(
+            final String host,
+            final int port,
+            final byte[] token,
+            final int connectTimeoutMs,
+            final int readTimeoutMs) {
         this.host = host;
         this.port = port;
         this.token = token.clone();
         this.connectTimeoutMs = connectTimeoutMs;
+        this.readTimeoutMs = readTimeoutMs;
     }
 
     /** The source epoch (generation, ADR-0015) observed in the last handshake; 0 before the first connect. */
@@ -105,6 +122,9 @@ public final class ReplicationClient implements ChangeSource, AutoCloseable {
         final Socket s = new Socket();
         s.connect(new InetSocketAddress(host, port), connectTimeoutMs);
         s.setTcpNoDelay(true);
+        if (readTimeoutMs > 0) {
+            s.setSoTimeout(readTimeoutMs);
+        }
         this.socket = s;
         this.in = new DataInputStream(new BufferedInputStream(s.getInputStream()));
         this.out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
