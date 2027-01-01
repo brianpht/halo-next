@@ -1,8 +1,8 @@
 # halo-next Replication Feature Plan
 
-Status: Proposed (Sprints 0 - 1 delivered; Sprints 2 - 5 proposed)
+Status: Proposed (Sprints 0 - 2 delivered; Sprints 3 - 5 proposed)
 Owner: halo-next
-Last updated: 2026-12-31
+Last updated: 2027-01-01
 Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010)
 
 ## 1. Goal
@@ -129,24 +129,28 @@ catch-up; delete-after-sync propagates; head reflects assigned sequences).
 
 Acceptance: a replica fed from a source matches it exactly; quickBench within budget.
 
-### Sprint 2 - Resumable follower and cursor durability (R2) - PROPOSED
+### Sprint 2 - Resumable follower and cursor durability (R2) - DELIVERED
 
 Goal: make following crash-safe and ergonomic.
 
-- A `Follower` helper that wraps a target `HaloDB`, applies the delta, and persists
-  the last applied cursor (a tiny CRC-checked cursor file next to the replica).
+- A `Follower` helper (`api.Follower`) that wraps a target `HaloDB`, applies the
+  delta, and persists the last applied cursor (a tiny CRC-checked `api.CursorFile`
+  written atomically via temp-file-plus-rename next to the replica).
 - On follower restart, resume from the persisted cursor; rely on idempotent delivery
   so a partially applied range is safe to re-apply.
-- Convenience `HaloDB.replicateTo(targetDir / target, fromCursorFile)` that reads the
-  cursor, calls `replayFrom`, applies, and writes the new cursor atomically.
+- Convenience `HaloDB.replicateTo(target, cursorFile)` that reads the cursor, calls
+  `replayFrom`, applies onto the target, and writes the new cursor atomically.
 
-Deliverables: `FollowerIT` (kill the follower mid-apply, restart, converge);
-cursor-file round-trip and corruption tests.
+Deliverables: `FollowerIT` (incremental catch-up with persisted cursor; cursor
+survives a follower restart; crash mid-apply re-applies idempotently and converges;
+the `replicateTo` convenience keeps the replica caught up) and `CursorFileTest`
+(round-trip, zero/any cursor, truncation and CRC-corruption fall back to a full
+transfer).
 
-Acceptance: follower converges after crash at any point; no duplicate-apply
-divergence.
+Acceptance: follower converges after a crash at any point; no duplicate-apply
+divergence; hot path untouched (quickBench within the ADR-0003 budget).
 
-Risks: cursor/file atomicity - mitigate with the existing write-temp-then-rename or
+Risks: cursor/file atomicity - mitigated with the write-temp-then-rename,
 CRC-gated pattern used by `META`.
 
 ### Sprint 3 - Streaming / incremental cursor (R3) - PROPOSED
