@@ -246,6 +246,21 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         return index.size();
     }
 
+    /**
+     * Returns the engine head sequence number: the latest sequence number assigned to a
+     * mutation, or {@code 0} on a fresh engine. Cheap (O(1), no scan); used by the
+     * replication follower to measure lag without applying a delta.
+     */
+    public long headSequenceNumber() {
+        writeLock.lock();
+        try {
+            ensureOpen();
+            return nextSequenceNumber - 1;
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
     public boolean isCompactionComplete() {
         return compactionQueue.size() == 0 && !compactionActive;
     }

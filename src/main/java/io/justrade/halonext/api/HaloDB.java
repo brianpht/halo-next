@@ -70,6 +70,15 @@ public final class HaloDB implements AutoCloseable {
         return engine.size();
     }
 
+    /**
+     * Returns the engine head sequence number: the latest sequence number assigned to a
+     * mutation, or {@code 0} on a fresh engine. Useful for measuring replication lag
+     * (source head minus a follower's applied cursor).
+     */
+    public long headSequenceNumber() {
+        return engine.headSequenceNumber();
+    }
+
     public HaloDBKeyIterator newKeyIterator() {
         return new HaloDBKeyIterator(engine);
     }
