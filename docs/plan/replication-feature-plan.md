@@ -1,9 +1,9 @@
 # halo-next Replication Feature Plan
 
-Status: Proposed (Sprints 0 - 2 delivered; Sprints 3 - 5 proposed)
+Status: Proposed (Sprints 0 - 3 delivered; Sprints 4 - 5 proposed)
 Owner: halo-next
 Last updated: 2027-01-01
-Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010)
+Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010, ADR-0013)
 
 ## 1. Goal
 
@@ -153,24 +153,30 @@ divergence; hot path untouched (quickBench within the ADR-0003 budget).
 Risks: cursor/file atomicity - mitigated with the write-temp-then-rename,
 CRC-gated pattern used by `META`.
 
-### Sprint 3 - Streaming / incremental cursor (R3) - PROPOSED
+### Sprint 3 - Streaming / incremental cursor (R3) - DELIVERED
 
 Goal: avoid re-scanning everything on each call.
 
-- Track, per data and tombstone file, the sequence range it covers (the catalog
-  already records per-file totals; extend it or a sidecar with min/max sequence).
-- `replayFrom` skips files whose max sequence `< fromSequence`, reading only files
-  that can contain new records.
-- Optional push mode: a source-side cursor that yields new records as files roll,
-  bounding follower lag without a full re-scan.
+- Track, per data and tombstone file, the maximum sequence number it covers in an
+  in-memory `fileMaxSequence` index (keyed by the global file id), rebuilt on open
+  from the recovered off-heap index and the tombstone replay. No on-disk format
+  change (ADR-0013).
+- `replayFrom` skips any immutable file whose max sequence `< fromSequence`, reading
+  only files that can contain new records; the mutable current write, compaction, and
+  tombstone files are always scanned.
+- Push mode (a source-side cursor that yields new records as files roll) is deferred
+  to Sprint 4 (replay-merge), where it bounds follower lag.
 
-Deliverables: benchmark showing feed cost scales with the delta size, not the
-dataset size; `IncrementalFeedIT`.
+Deliverables: `IncrementalFeedIT` - a tiny delta on a multi-file dataset scans only
+the relevant file(s) (asserted via the count of files scanned), skipping preserves
+convergence (including deletes), and the optimization survives a reopen. ADR-0013.
 
-Acceptance: a tiny delta on a large dataset reads only the relevant files.
+Acceptance: a tiny delta on a large dataset reads only the relevant files; full
+suite green; quickBench within the ADR-0003 budget (no hot-path regression).
 
-Dependencies: builds on the catalog (ADR-0009); may add a min/max-sequence field to
-the descriptor (format bump + ADR).
+Dependencies: builds on the change feed (ADR-0010). Implemented without a catalog
+format bump; the min/max-sequence-in-descriptor option (format bump + ADR) was
+considered and rejected in ADR-0013 in favor of the format-free in-memory index.
 
 ### Sprint 4 - Replay-merge: catch up then follow live (R4) - PROPOSED
 
@@ -252,7 +258,7 @@ directories, identical reads after reopen, idempotent re-apply.
   intermediate version (true CDC), justifying a durable replicated journal?
 - Should the replication cursor be exposed as a first-class, persisted engine value
   (next to `META`) rather than returned per call?
-- Sprint 3: add min/max sequence to the catalog descriptor (format bump) or keep a
-  separate sequence-range sidecar?
+- Sprint 3: RESOLVED (ADR-0013). Per-file max sequence is an in-memory index rebuilt
+  on open, not a catalog-descriptor field; no format bump or sidecar was needed.
 - Sprint 5: adopt Aeron for transport (mirrors Aeron Archive, adds a dependency) or
   ship segments over a neutral byte channel to stay Agrona-only?

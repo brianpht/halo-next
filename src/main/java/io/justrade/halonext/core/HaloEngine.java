@@ -34,7 +34,9 @@ import org.agrona.CloseHelper;
 import org.agrona.ErrorHandler;
 import org.agrona.MutableDirectBuffer;
 import org.agrona.collections.Int2IntHashMap;
+import org.agrona.collections.IntArrayList;
 import org.agrona.collections.IntHashSet;
+import org.agrona.collections.Long2LongHashMap;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.BackoffIdleStrategy;
@@ -62,6 +64,9 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private static final int COMPACTION_MESSAGE = 1;
     private static final int QUEUE_CAPACITY = 1 << 16;
 
+    /** Sentinel for "no recorded max sequence" in {@link #fileMaxSequence} (never skip such a file). */
+    private static final long UNKNOWN_SEQUENCE = -1;
+
     private final DbDirectory directory;
     private final HaloDBOptions options;
     private final OffHeapIndex index;
@@ -72,6 +77,21 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private final Object fileMutex = new Object();
     private final RecordLocation writerScratch = new RecordLocation();
     private final Int2IntHashMap staleBytesPerFile = new Int2IntHashMap(0);
+
+    // Per-file maximum sequence number, keyed by global file id, for the incremental
+    // change feed (docs/decisions/0013-incremental-change-feed.md). Holds a safe upper
+    // bound for immutable (rolled or retired-pending) data, compaction, and tombstone
+    // files; replayFrom skips any such file whose max sequence is below the requested
+    // cursor. It is an in-memory index rebuilt on open (from the index and tombstone
+    // replay), never persisted, so it carries no on-disk format. All mutations happen
+    // under writeLock (or single-threaded during recovery); the current write,
+    // compaction, and tombstone files are mutable and are never skipped, so they are
+    // deliberately absent until they roll.
+    private final Long2LongHashMap fileMaxSequence = new Long2LongHashMap(UNKNOWN_SEQUENCE);
+    private long currentWriteFileMaxSequence;
+    private long currentTombstoneFileMaxSequence;
+    private long compactionFileMaxSequence;
+    private int lastReplayFilesScanned;
 
     // Compaction work queue (serialized writer-side producers; single consumer: the agent).
     private final ManyToOneRingBuffer compactionQueue = new ManyToOneRingBuffer(
@@ -169,6 +189,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 markStale(writerScratch.fileId(), HEADER + key.length + writerScratch.valueSize());
             }
             index.put(key, currentWriteFile.fileId(), valueOffset, value.length, sequenceNumber);
+            currentWriteFileMaxSequence = sequenceNumber;
             putCounter.increment();
             return true;
         } finally {
@@ -211,6 +232,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 rollTombstoneFile();
             }
             currentTombstoneFile.write(key, sequenceNumber);
+            currentTombstoneFileMaxSequence = sequenceNumber;
             markStale(writerScratch.fileId(), HEADER + key.length + writerScratch.valueSize());
             index.remove(key);
             deleteCounter.increment();
@@ -347,24 +369,50 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
      * start of the call; pass {@code head + 1} to the next call to resume. Call with
      * {@code fromSequence <= 1} for a full state transfer.
      *
+     * <p>The scan is incremental: an immutable data or tombstone file whose highest
+     * sequence number is below {@code fromSequence} cannot contain a new record and is
+     * skipped entirely, so the feed cost scales with the size of the delta rather than
+     * the dataset (docs/decisions/0013-incremental-change-feed.md). The mutable current
+     * write, compaction, and tombstone files are always scanned.
+     *
      * @param fromSequence the lowest source sequence number to include.
      * @param consumer receives put and delete events.
      * @return the engine head sequence at the start of the replay.
      */
     public long replayFrom(final long fromSequence, final ChangeConsumer consumer) throws IOException {
-        final long head;
-        writeLock.lock();
-        try {
-            ensureOpen();
-            head = nextSequenceNumber - 1;
-        } finally {
-            writeLock.unlock();
-        }
-
         pauseCompaction();
         try {
+            final IntArrayList dataFilesToScan = new IntArrayList();
+            final IntArrayList tombstoneFilesToScan = new IntArrayList();
+            final int[] allTombstoneFileIds = directory.listTombstoneFileIds();
+            final long head;
+            writeLock.lock();
+            try {
+                ensureOpen();
+                head = nextSequenceNumber - 1;
+                final int currentWriteId = currentWriteFile != null ? currentWriteFile.fileId() : -1;
+                final int currentCompactionId = compactionWriteFile != null ? compactionWriteFile.fileId() : -1;
+                final int currentTombstoneId = currentTombstoneFile != null ? currentTombstoneFile.fileId() : -1;
+                for (final int fileId : snapshotFileIds()) {
+                    if (fileId == currentWriteId
+                            || fileId == currentCompactionId
+                            || fileMayContain(fileId, fromSequence)) {
+                        dataFilesToScan.addInt(fileId);
+                    }
+                }
+                for (final int tombstoneFileId : allTombstoneFileIds) {
+                    if (tombstoneFileId == currentTombstoneId || fileMayContain(tombstoneFileId, fromSequence)) {
+                        tombstoneFilesToScan.addInt(tombstoneFileId);
+                    }
+                }
+            } finally {
+                writeLock.unlock();
+            }
+            lastReplayFilesScanned = dataFilesToScan.size() + tombstoneFilesToScan.size();
+
             final RecordLocation location = new RecordLocation();
-            for (final int fileId : snapshotFileIds()) {
+            for (int i = 0; i < dataFilesToScan.size(); i++) {
+                final int fileId = dataFilesToScan.getInt(i);
                 final DataFile file = dataFileForRead(fileId);
                 if (file == null) {
                     continue;
@@ -386,7 +434,8 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                     }
                 }
             }
-            for (final int tombstoneFileId : directory.listTombstoneFileIds()) {
+            for (int i = 0; i < tombstoneFilesToScan.size(); i++) {
+                final int tombstoneFileId = tombstoneFilesToScan.getInt(i);
                 try (TombstoneFile tombstoneFile = TombstoneFile.openForRead(directory.path(), tombstoneFileId)) {
                     final TombstoneFile.TombstoneFileIterator it = tombstoneFile.iterator();
                     while (it.next()) {
@@ -406,6 +455,22 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         } finally {
             resumeCompaction();
         }
+    }
+
+    /**
+     * Returns true if the file with {@code fileId} could hold a record at or after
+     * {@code fromSequence}. A file with no recorded max sequence (the mutable current
+     * files, or tombstone files after a fast recovery) is always scanned. Callers must
+     * hold {@link #writeLock}.
+     */
+    private boolean fileMayContain(final int fileId, final long fromSequence) {
+        final long max = fileMaxSequence.get(fileId);
+        return max == UNKNOWN_SEQUENCE || max >= fromSequence;
+    }
+
+    /** Number of files scanned (not skipped) by the most recent {@link #replayFrom}; for tests. */
+    int lastReplayFilesScanned() {
+        return lastReplayFilesScanned;
     }
 
     /** Ids of all currently readable data files, for iteration. */
@@ -608,6 +673,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         if (!recovered) {
             fullReplay();
         }
+        rebuildDataFileMaxSequenceFromIndex();
 
         openNewWriteFile();
         MetaFile.write(directory.metaFile(), true, false, nextSequenceNumber, options.getMaxFileSize());
@@ -710,6 +776,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                     it.copyKey(key);
                     final long sequenceNumber = it.sequenceNumber();
                     maxSequenceNumber = Math.max(maxSequenceNumber, sequenceNumber);
+                    recordReplayFileMaxSequence(fileId, sequenceNumber);
                     if (index.get(key, scratch) && scratch.sequenceNumber() < sequenceNumber) {
                         markStale(scratch.fileId(), HEADER + keySize + scratch.valueSize());
                         index.remove(key);
@@ -737,6 +804,26 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         catalog.clear();
         snapshotCatalogLocked();
         catalog.flush();
+    }
+
+    /** Raises the recorded max sequence for {@code fileId} during single-threaded recovery. */
+    private void recordReplayFileMaxSequence(final int fileId, final long sequenceNumber) {
+        final long current = fileMaxSequence.get(fileId);
+        if (current == UNKNOWN_SEQUENCE || sequenceNumber > current) {
+            fileMaxSequence.put(fileId, sequenceNumber);
+        }
+    }
+
+    /**
+     * Populates the per-data-file max sequence from the recovered off-heap index, so the
+     * incremental feed can skip data files after either recovery path. Each index entry is a
+     * live record, so this yields the exact max live sequence per data file. Tombstone files
+     * are not in the index: on a full replay their maxima are captured during the tombstone
+     * scan; after a fast recovery they stay unknown and are conservatively always scanned.
+     */
+    private void rebuildDataFileMaxSequenceFromIndex() {
+        index.forEach((key, keyLength, fileId, valueOffset, valueSize, sequenceNumber) ->
+                recordReplayFileMaxSequence(fileId, sequenceNumber));
     }
 
     /**
@@ -811,6 +898,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         }
         final int recordOffset = compactionWriteFile.appendRawRecord(buffer, source.recordOffset(), recordLength);
         compactionIndexFile.write(buffer, keyOffset, keySize, recordLength, recordOffset, sequenceNumber);
+        compactionFileMaxSequence = Math.max(compactionFileMaxSequence, sequenceNumber);
         final int valueOffset = recordOffset + HEADER + keySize;
         final int valueSize = recordLength - HEADER - keySize;
         index.replace(
@@ -834,6 +922,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
         try {
             final int removed = staleBytesPerFile.remove(fileId);
             totalStaleBytes -= removed;
+            fileMaxSequence.remove(fileId);
         } finally {
             writeLock.unlock();
         }
@@ -856,11 +945,13 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 options.getCatalogSyncLevel());
         registerReadFile(fileId, currentWriteFile);
         catalog.upsert(fileId, 0, 0);
+        currentWriteFileMaxSequence = 0;
     }
 
     private void rollWriteFile() throws IOException {
         currentWriteFile.flush();
         currentIndexFile.close();
+        fileMaxSequence.put(currentWriteFile.fileId(), currentWriteFileMaxSequence);
         catalog.upsert(
                 currentWriteFile.fileId(),
                 currentWriteFile.writeOffset(),
@@ -871,6 +962,12 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
     private void rollCompactionFile() throws IOException {
         if (compactionIndexFile != null) {
             compactionIndexFile.close();
+            writeLock.lock();
+            try {
+                fileMaxSequence.put(compactionWriteFile.fileId(), compactionFileMaxSequence);
+            } finally {
+                writeLock.unlock();
+            }
             catalog.upsert(
                     compactionWriteFile.fileId(),
                     compactionWriteFile.writeOffset(),
@@ -892,10 +989,12 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 options.getCatalogSyncLevel());
         registerReadFile(fileId, compactionWriteFile);
         catalog.upsert(fileId, 0, 0);
+        compactionFileMaxSequence = 0;
     }
 
     private void rollTombstoneFile() throws IOException {
         if (currentTombstoneFile != null) {
+            fileMaxSequence.put(currentTombstoneFile.fileId(), currentTombstoneFileMaxSequence);
             currentTombstoneFile.close();
         }
         currentTombstoneFile = TombstoneFile.create(
@@ -905,6 +1004,7 @@ public final class HaloEngine implements AutoCloseable, CompactionTarget {
                 options.getFlushDataSizeBytes(),
                 options.isSyncWrite(),
                 options.getCatalogSyncLevel());
+        currentTombstoneFileMaxSequence = 0;
     }
 
     private int allocateFileId() {
