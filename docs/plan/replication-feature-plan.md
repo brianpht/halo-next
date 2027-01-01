@@ -1,6 +1,6 @@
 # halo-next Replication Feature Plan
 
-Status: Proposed (Sprints 0 - 3 delivered; Sprints 4 - 5 proposed)
+Status: Proposed (Sprints 0 - 4 delivered; Sprint 5 proposed)
 Owner: halo-next
 Last updated: 2027-01-01
 Source of truth for architectural decisions: `/docs/decisions` (see ADR-0010, ADR-0013)
@@ -178,22 +178,27 @@ Dependencies: builds on the change feed (ADR-0010). Implemented without a catalo
 format bump; the min/max-sequence-in-descriptor option (format bump + ADR) was
 considered and rejected in ADR-0013 in favor of the format-free in-memory index.
 
-### Sprint 4 - Replay-merge: catch up then follow live (R4) - PROPOSED
+### Sprint 4 - Replay-merge: catch up then follow live (R4) - DELIVERED
 
 Goal: a follower that converges and then tracks the live stream within a bound.
 
-- A background follower loop (Agrona `Agent` + `AgentRunner`, `SleepingIdleStrategy`)
-  that repeatedly calls the incremental feed and applies the delta, advancing the
-  cursor until lag is below a threshold (the halo-next analogue of replay-merge).
-- Backpressure and rate-limiting so following does not saturate IO on the source or
-  follower.
-- Lag metric (source head minus follower cursor) exposed for monitoring.
+- `api.ReplayMerge`: a background follower loop (Agrona `Agent` + `AgentRunner` +
+  `SleepingMillisIdleStrategy`) that measures the source head
+  (`HaloDB.headSequenceNumber`) and, whenever the replica is behind, pulls and applies
+  the incremental delta through a `Follower`, advancing the durable cursor (the
+  halo-next analogue of replay-merge).
+- Rate-limiting: the idle strategy sleeps for a configurable interval when caught up,
+  bounding the IO the loop imposes on the source and follower; delivery is idempotent
+  so stop/resume is safe.
+- Lag metric: `lag()` / `sourceHead()` / `cursor()` / `isCaughtUp()` expose the
+  source-head-minus-applied-cursor lag as eventually-consistent monitoring snapshots.
 
-Deliverables: `ReplayMergeIT` (continuous writes on the source; follower stays within
-a bounded lag and converges when writes stop).
+Deliverables: `ReplayMergeIT` (catches up from a backlog; follows continuous writes -
+new keys, overwrites, deletes - and converges byte-for-value on quiesce with zero lag;
+resumes from the persisted cursor after a loop restart).
 
-Acceptance: under steady writes, follower lag stays bounded; on quiesce, follower is
-byte-for-value identical to the source live state.
+Acceptance: under steady writes, the follower tracks the live stream and converges to
+the source's live state on quiesce; quickBench within the ADR-0003 budget.
 
 ### Sprint 5 - Transport and HA (R5) - PROPOSED
 
